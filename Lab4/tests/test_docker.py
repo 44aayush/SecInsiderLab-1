@@ -132,6 +132,16 @@ def test_agent_short_run() -> None:
     assert json.loads(net)[0]["xdp"] == [], net
 
 
+def test_agent_native_mode_detaches() -> None:
+    """A native-mode (xdpdrv) run leaves no XDP attachment on ext0 (bug K2)."""
+    require("ids")
+    res = compose("exec", "-T", "ids", "python3", "script/agent.py", "--iface", "ext0",
+                  "--model", "ALL", "--timespan", str(SHORT_RUN_S // 2), "--xdp-mode", "native")
+    assert res.returncode == 0, res.stdout + res.stderr
+    net = compose("exec", "-T", "ids", "bpftool", "-j", "net", "show", "dev", "ext0").stdout
+    assert json.loads(net)[0]["xdp"] == [], net
+
+
 def test_agent_normal_traffic_not_blocked() -> None:
     """Review focus 1: normal client traffic stays Normal and the client logs no FAIL line."""
     require("ids", "client")

@@ -72,15 +72,37 @@ def batch(lines: list[str]) -> None:
 
 
 def detach(iface: str) -> None:
-    """Detach any generic-mode XDP program from `iface`; errors are ignored.
+    """Detach any XDP program (generic and driver mode) from `iface`; errors are ignored.
 
     Args:
         iface: Interface name.
     """
+    for mode in ATTACH_MODES.values():
+        try:
+            run([BPFTOOL, "net", "detach", mode, "dev", iface])
+        except RuntimeError as exc:
+            LOG.debug("detach %s ignored: %s", mode, exc)
+
+
+def xdp_attached(iface: str) -> bool:
+    """Tell whether any XDP program is attached to `iface`.
+
+    Args:
+        iface: Interface name.
+
+    Returns:
+        True if `bpftool -j net show dev IFACE` lists an XDP attachment.
+
+    Raises:
+        RuntimeError: If bpftool fails or prints malformed JSON.
+    """
+    out = run([BPFTOOL, "-j", "net", "show", "dev", iface])
     try:
-        run([BPFTOOL, "net", "detach", "xdpgeneric", "dev", iface])
-    except RuntimeError as exc:
-        LOG.debug("detach ignored: %s", exc)
+        data = json.loads(out)
+    except ValueError as exc:
+        raise RuntimeError(f"bad bpftool net JSON: {exc}") from exc
+    entries = data if isinstance(data, list) else [data]
+    return any(isinstance(e, dict) and e.get("xdp") for e in entries)
 
 
 def attach(iface: str, pin_dir: str, mode: str = "skb") -> None:

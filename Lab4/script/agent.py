@@ -138,10 +138,19 @@ class Session:  # pylint: disable=too-many-instance-attributes  # config + lock 
         try:
             bpf_ctl.detach(self.iface)
             bpf_ctl.unpin(self.pin)
+            self._warn_if_attached()
         finally:
             if self._lock_fd is not None:
                 os.close(self._lock_fd)
                 self._lock_fd = None
+
+    def _warn_if_attached(self) -> None:
+        """Log a warning if an XDP program is still attached after detach."""
+        try:
+            if bpf_ctl.xdp_attached(self.iface):
+                LOG.warning("an XDP program is still attached to %s", self.iface)
+        except RuntimeError as exc:
+            LOG.warning("could not check XDP state of %s: %s", self.iface, exc)
 
     def __enter__(self) -> "Session":
         """Start the session.

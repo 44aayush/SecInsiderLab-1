@@ -69,10 +69,11 @@ def _session() -> agent.Session:
 
 
 def test_session_call_order(env: FakeCtl) -> None:
-    """Start: unpin, load, two batches, detach, attach; stop: detach, unpin."""
+    """Start: unpin, load, two batches, detach, attach; stop: detach, unpin, state check."""
     with _session():
         pass
-    assert env.calls == ["unpin", "load", "batch", "batch", "detach", "attach", "detach", "unpin"]
+    assert env.calls == ["unpin", "load", "batch", "batch", "detach", "attach", "detach", "unpin",
+                         "xdp_attached"]
 
 
 def test_session_cleans_up_on_error(env: FakeCtl) -> None:
@@ -80,7 +81,21 @@ def test_session_cleans_up_on_error(env: FakeCtl) -> None:
     with pytest.raises(KeyError):
         with _session():
             raise KeyError("poll failed")
-    assert env.calls[-2:] == ["detach", "unpin"]
+    assert env.calls[-3:] == ["detach", "unpin", "xdp_attached"]
+    with _session():  # lock is free again
+        pass
+
+
+def test_stop_warns_if_still_attached(env: FakeCtl, monkeypatch: pytest.MonkeyPatch,
+                                      caplog: pytest.LogCaptureFixture) -> None:
+    """A program left on the interface after stop is logged and the lock is still released."""
+    monkeypatch.setattr(env, "xdp_attached", lambda _iface: True, raising=False)
+    session = _session()
+    with caplog.at_level("WARNING", logger=agent.LOG.name):
+        session.start()
+        session.stop()
+        session.stop()  # safe twice
+    assert "still attached" in caplog.text
     with _session():  # lock is free again
         pass
 
