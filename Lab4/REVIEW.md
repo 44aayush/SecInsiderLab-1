@@ -7,6 +7,7 @@
 | Reviewed state | branch `lab4_realtime` @ `bc0413d` (clean working tree) |
 | Scope | `Lab4/`: code (`xdp/ script/ web/ docker/ tests/ xdp_tools/`), generated files (`outputs/ models/`), docs (`README.md CLAUDE.md TASKS.md REALTIME.md USER_COMMANDS_RUN.md`), the report `report/G8.Report4.pdf` (20 pages) with its LaTeX sources, and the screenshots in `SS/` |
 | Spec | `Lab-4.pptx`, 12 slides (tasks on slides 7–11, submission on slide 12). The deck is no longer in the working tree. I recovered it from commit `0b9ed2c` (see RV-02) |
+| **Status update** | **2026-11-29: fix loop done; see §12 (final review: implementation and evaluation accepted; only user actions remain)** |
 | Deadlines (slide 12) | report 2026-12-09 · code (GitHub link with reproduction instructions) 2026-12-10 · presentation 2026-12-16 |
 
 ---
@@ -14,6 +15,8 @@
 ## 0. Verdict
 
 **Implementation: accept. Evaluation and report claims: major revision before submission.**
+
+> **Update 2026-11-29:** every task in §10 that an agent could do has been done, reviewed and pushed. The final review is in §12. Implementation and evaluation are accepted; the remaining items are user actions (§12.5).
 
 The group built the **best case** of slide 9. One XDP program (`xdp_ids`) captures packets, meters flows, classifies them with a Decision Tree and a 20-tree XGBoost model held in BPF maps, and drops malicious sources. The engineering is good:
 
@@ -653,3 +656,97 @@ print([p for p in range(1461) if verdicts(vec([0, 0, p, 0, 0], [200_000] * 4))[2
 print(verdicts(vec([0, 0, 20], [1_000_000] * 2)))   # 3 spoofed segments -> (1, 1, 1)
 print(verdicts(vec([20], [])))                      # 1 segment with FIN -> (0, 1, 0)
 ```
+
+
+---
+
+## 12. Final review after the fix loop (2026-11-29)
+
+**Reviewed state:** branch `lab4_realtime` @ `d2d0b66`. The fix loop added 37 commits after `0a38f74` (the commit that added this review). Each task had an implementer, a task review and a fix round where needed. A whole-branch review of `0a38f74..2f64b56` was followed by one fix wave and one small follow-up pass. Each was re-reviewed, and every one ended with no Critical or Important findings left.
+
+### 12.1 Verdict
+
+**Implementation: accept. Evaluation and report: accept, once the user actions in §12.5 are done.** The kernel classifier and XDP filter design of §9 is in place:
+
+- the flowmeter measures what CICFlowMeter measured;
+- a 9-node Decision Tree (depth 3) plus a 20-tree XGBoost model;
+- a per-5-tuple drop with source-block escalation;
+- a stage-0 per-source token bucket.
+
+The report now states what the model has learned and where it fails, with evidence. Remaining items are user actions (sudo on the authors' VM, screenshots, submission), future work that the report documents, and one user decision.
+
+### 12.2 Verification at `d2d0b66` (this host: kernel 6.8, Docker 29.10)
+
+| Check | Result |
+|---|---|
+| Host unit suite | 191 passed, 3 skipped |
+| e2e on the full CSV (`LAB4_CSV=../Lab2/…`) | 2 passed; without the variable, both skip, saying the CSV is a git-lfs pointer |
+| pylint · radon `-n C` · shellcheck | 10.00/10 · empty · clean |
+| Kernel suite in the IDS image (full model) | **40 passed** |
+| Compose stack: `task4_check.sh` · docker tests | all PASS · 7 passed |
+| Fresh clone with git-lfs → `git lfs pull` → `run.sh --quick` | CSV sha256 matches, `git status` clean, **exit 0** (unit 191 passed; kernel 38 passed + 2 skipped, the full-model-only spoof tests; Task 4 PASS; 8/8 Done) |
+| Fresh clone **without** git-lfs → `run.sh --quick` | **exit 0**; prints a note and uses the fixture CSV |
+| Retrain on the full CSV | reproduces the committed models and metrics (checked in every model task) |
+| Report | `report/G8.Report4.pdf`, 20 pages, clean LaTeX pass |
+
+### 12.3 Status of every finding
+
+| ID | Status | Where |
+|---|---|---|
+| K1 flowmeter semantics | **Fixed** (RV-11 Option A) | payload = `max(frame_len, 60)` − 14 − IHL·4 − L4, with headers validated against the real frame. FIN/RST closes the record. The `results` map holds verdicts. Tests: `test_padding_rule`, `test_fin_rst_closes_record`, and the NOT_TRACKED cases `doff_overrun`, `tot_len_short` and `tot_len_long` |
+| K2 native-mode detach | **Fixed** (RV-05) | `bpf_ctl.detach` tries both modes; `xdp_attached` check; docker test `test_agent_native_mode_detaches` |
+| K3 partial flows | **Partly fixed, documented** | token bucket (RV-16) limits per-source floods; `bpf_timer` idle classification is future work (RV-19, report Discussion) |
+| K4 forward direction only | **Documented** | Discussion "Ingress only"; TC-egress program is future work (RV-18) |
+| K5 generic mode, single-run timings | **Fixed / documented** | medians and IQR over 10 runs (`timing_stats.json`); wording corrected. Live `bpf_stats` cost and native-vs-generic throughput not measured (stated) |
+| K6 non-atomic updates | **Documented**; escalation score uses an atomic add | REALTIME.md §10 |
+| M1 size signature | **Documented with evidence** | the deployed DT is printed whole in the report. `robustness.json`: Linux-profile clients are flagged only at 20–21 B, padded-profile clients at every request ≤ 21 B. RV-13: three normal 20-byte HTTP/1.0 requests blocked the group's own client |
+| M2 in-distribution evaluation | **Fixed** (RV-06) | seeds: DT F1 0.99861 ± 0.00026, XGB 0.99896 ± 0.00022 (XGB better on 5/5 seeds). 96.0 % of test rows have a size/count duplicate in train. On the 21,914 rows without a train duplicate, F1 holds (DT 0.9990, XGB 0.9993) but FPR roughly doubles (DT 0.22 %, XGB 0.15 %) |
+| M3 dataset artefacts | **Documented**; corrected dataset is a user decision (RV-21) | subgroup table: 7,088 DDoS test rows (36.9 %) have a 6-byte maximum; 99.5 % of them are detected |
+| M4 model size | **Fixed** (RV-12) | grid {2, 3, 4, 6, 8, 10}; the unchanged rule picks DT depth 3 (9 nodes). Trade-off: test FPR 0.105 % against 0.028 % at depth 6, stated in the report |
+| M5 operating metrics | **Fixed** | FPR; expected false *flow drops* per hour (DT 7.4, XGB 5.5, ALL 5.0; a source block needs 3 false positives within 10 s); PR-AUC DT 0.9990, XGB 0.9997; block latency (6, 16 and 11 packets passed before the three replayed DDoS sources were blocked) |
+| M6 replay is a pipeline test | **Documented** | report, "Replay of dataset flows", Limit paragraph: pool selection bias (499/500 DDoS flows have a 20-byte maximum; 363/500 are `[20, 0, 6]`) |
+| S1 blocklist poisoning | **Step 1 fixed** (RV-14), **step 2 future work** | one spoofed malicious flow drops only its own 5-tuple; a source is blocked after 3 malicious flows within 10 s (spoof tests, stub variant). Handshake verification (RV-18) remains open and documented |
+| S2 volumetric blind spots | **Partly fixed** (RV-16), **rest documented** | per-source token bucket (1,000 pps, burst 2,000) runs before any flow state. Spoofed random-source floods, ICMP, flow-table exhaustion, and the bucket being keyed on a spoofable address are all stated in the Discussion |
+| S3 UI CSRF | **Fixed** (RV-20) | 415 on non-JSON POSTs. Normalised Origin check (scheme http, bound host and port, an absent port means 80). Every Origin is refused when bound to 0.0.0.0 |
+| S4 privileged container | **Documented** | README security note |
+| P1 LFS pointer | **Fixed** (RV-01, N1, N5) | `.gitattributes` rule. `run.sh` skips the host BPF build without clang and `--quick` does not need the full CSV. Fresh-clone result in §12.2 |
+| P2 spec deck | **Fixed** (RV-02) | `Lab4/Lab-4.pptx` restored |
+| P3 root README | **Fixed** (RV-02) | Lab 4 row, quick start, requirements |
+| P4 / P5 stale numbers and files | **Fixed** (RV-04) | numbers re-synchronised in every task; `report/t.txt` removed; `thesis.pdf` git-ignored |
+| P6 install log | **User action** (RV-03) | needs sudo and the installed xdp-tools on the authors' VM; the report marks it as pending |
+| U1 map polling | **Future work** (RV-17) | report future-work paragraph |
+| U2 counters mix live and replay | **Fixed** | the UI status line labels the counters |
+| U3 hard-coded listing ranges | **Re-checked** | all `\lstinputlisting` ranges match the current `xdp/lab4_xdp.bpf.c` |
+| N1–N5 (found during the loop) | **Fixed** | N1 run.sh without clang; N2 Lab2 LFS rule; N3 e2e skip on an LFS pointer; N4 `false_flow_drops_per_hour`; N5 `run.sh --quick` kernel tests (replay count; full-model checks skipped for the fixture model) |
+
+### 12.4 New observations from the final review (not defects)
+
+- **Clients without TCP timestamps can be flagged.** The CICFlowMeter-compatible counting (K1) reproduces the dataset's 6-byte padding artefact. Such clients sending short or empty connections (bare segments counted as 6 B, at most 21 B of request) are classified Malicious. Escalation (k = 3 in 10 s) keeps a single false positive from blocking a source, but the risk remains. The report states it (Discussion, `robustness.json`). The real fix is training data without the artefacts (RV-21).
+- **Seed comparison.** At depth 3 the Decision Tree is consistently, if slightly, behind XGBoost: F1 −0.0004 and about 5 more false positives per 14k benign flows on every seed. The report now says so rather than "within noise".
+- **Report font.** The report uses 10 pt to stay within 20 pages; 11 pt gives 23. The course sets no font rule, but Labs 2 and 3 used 11 pt.
+
+### 12.5 Remaining actions for the group (cannot be done by an agent on this host)
+
+1. **RV-03:** on the authors' VM, run the install-verification commands of §10.2, which write `xdp_tools/logs/install_verify.log`. Then remove the "pending" sentence from report §2.1 (chapter "Task 1: xdp-tools", Installation).
+2. **Re-run Task 1 and retake the screenshots.**
+   - Task 1 needs sudo: `sudo bash xdp_tools/task1_demo.sh 2>&1 | tee xdp_tools/logs/task1_demo.log`. It now runs `xdp-filter poll` with an active rule.
+   - Retake the screenshots listed in `USER_COMMANDS_RUN.md` ("Retakes after the 2026-11-29 changes"). That covers SS_T1_9, the kernel-proof SS_K_* shots (current program and 9-node tree, alias line cropped), SS_T2_3, SS_T2_5, SS_T3_3, SS_DOCKER_IDS and the new SS_T2_6 (RV-13).
+   - After the retakes, drop the "taken before the RV changes" caveats and rebuild the PDF from `Lab4/`: `docker run --rm -u $(id -u):$(id -g) -e HOME=/tmp -v "$PWD":/work -w /work/report texlive/texlive:latest latexmk -r latexmkrc_2 thesis.tex`, then `cp report/thesis.pdf report/G8.Report4.pdf`.
+3. **RV-10:** email the report by 2026-12-09, the GitHub link by 2026-12-10, and present on 2026-12-16.
+4. **RV-21 (decision):** whether to evaluate on the artefact-corrected CICIDS2017 of [Engelen et al.][engelen].
+5. **Optional:** keep or drop `Security_Insider_lab_4_12.pptx` and `DOCKER_TASK.md` (not restored); 10 pt vs 11 pt.
+
+### 12.6 Decisions taken during the loop on the user's behalf
+
+Each is recorded in the git-ignored ledger `.superpowers/sdd/REVIEW/progress.md`, with what it costs if wrong:
+
+- The "needs approval" items RV-11 (Option A), RV-12 and RV-14 were treated as approved by the user's instruction to fix all issues.
+- RV-11 added a `results` map (the UI reads verdicts from it), and replay frames carry the TCP timestamp option so replayed payloads stay exact.
+- RV-14: the escalation window is a config field (`escalate_ns`, which makes `ids_config` 40 B, later 48 B). Replayed DDoS flows are grouped per source so the UI shows blocks. This replaced the earlier ruling to keep one source per flow.
+- RV-12 was implemented as written. The depth-3 tree has a higher FPR than depth 6; the report shows the trade-off.
+- RV-15: the host-global `bpf_stats` sysctl and a load generator were not used, so there is no live per-packet cost and no native-vs-generic throughput number.
+- P2 scope: RV-16 and RV-20 were implemented. RV-17, RV-18 and RV-19 are documented as future work.
+- N2: Lab 2's CSV stays a raw blob, and its LFS rule was removed (installing git-lfs on this host was denied, and Lab 2 then works without LFS).
+- Sonnet implementers ran docker builds and kernel tests, because the host lacks clang. Official verification runs were done separately.
+- The report keeps 10 pt.
+- One extra small fix pass ran after the final fix wave, because the loop instruction asks for "until no issues are found".

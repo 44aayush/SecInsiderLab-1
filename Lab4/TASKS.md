@@ -502,7 +502,7 @@ The user asked to fix every REVIEW.md issue, commit and push per fix, then re-re
 - [x] **RV-06** `script/analysis.py` → `outputs/metrics/analysis.{json,md}`.
 - [x] **RV-07** kernel robustness tests → `outputs/kernel/robustness.json`.
 - [x] **RV-08** report revision: 19 pages (10 pt), current evidence, related work, security limits, retakes listed in USER_COMMANDS_RUN.md.
-- [ ] **RV-09 [O]** gate: numbers equal outputs.
+- [x] **RV-09 [O]** gate (2026-11-29): all suites green at `d2d0b66`; fresh clone with and without git-lfs: `run.sh --quick` exit 0; final review in REVIEW.md §12.
 - [ ] **RV-10 [U]** submission (report 2026-12-09, code 2026-12-10, presentation 2026-12-16).
 - [x] **RV-11** CICFlowMeter-compatible flowmeter (padding rule, FIN/RST closes the record, `results` map).
 - [x] **RV-12** DT depth grid {2, 3, 4, 6, 8, 10}.
@@ -530,3 +530,4 @@ The user asked to fix every REVIEW.md issue, commit and push per fix, then re-re
 | 2026-11-29 | Opus task review B1 + Haiku docker run | RV-01/02/04/05 approved (5 minor items folded into a follow-up); kernel 18/18, docker 7/7 incl. native-mode detach | Pushed (`64ca730`) |
 | 2026-11-29 | Opus task review B3a (RV-11) + scoped re-review | Padding rule, FIN/RST closes the record, `results` map; fix round 1 restored O13 (lengths validated against the real frame) and REALTIME.md; kernel 24/24, docker 7/7, live client all Normal, replay 10/10 | Pushed |
 | 2026-11-29 | Opus task review B3b (RV-12), B3c (RV-14) + re-review | DT depth 3 selected (9 nodes, FPR 0.105 %); per-5-tuple drop + source block after 3 malicious flows in 10 s; replay groups DDoS flows per source so blocks stay visible; kernel 28/28 | Pushed |
+| 2026-11-29 | Opus final whole-branch review + fix wave + minor pass; Haiku gate | C1 run.sh --quick fixed (N5); Origin normalised; O13 truncated packets; dedup/PR-AUC/latency; report 20 pages; gate green incl. fresh clones | REVIEW.md §12; loop finished, user actions remain |
