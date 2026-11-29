@@ -67,7 +67,7 @@ Binding user instructions (2026-11-25):
 | O1 | Kernel feature set = 10 forward-direction, behaviour-only CIC features (§5.1). **Destination Port and Init_Win_bytes_forward are excluded** (shortcut/fingerprint features; port 80 is exactly the demo servers' port) |
 | O2 | Trees are trained on **raw** feature values (no scaler); thresholds become integers in kernel units (§5.2) |
 | O3 | Same cleaning and 70/15/15 split as Lab 3 (the test split holds the same rows), then projection onto the 10 features |
-| O4 | Depth from validation: DT {6, 8, 10}, XGB {4, 5, 6} at 20 trees; the smallest depth whose val F1 is within 0.0005 of the best |
+| O4 | Depth from validation: DT {2, 3, 4, 6, 8, 10} (RV-12; was {6, 8, 10}), XGB {4, 5, 6} at 20 trees; the smallest depth whose val F1 is within 0.0005 of the best |
 | O5 | A flow is classified on a packet with FIN or RST, and when its packet count is a power of two and ≥ 8 |
 | O6 | `ALL` = both models; the flow is **Malicious only if DT and XGB agree** (consensus, fewer false drops) |
 | O7 | Malicious → source IPv4 is blocked for 60 s (`--block-seconds`); the classifying packet is dropped too; internal errors fail open (pass) |
@@ -204,7 +204,7 @@ browser on the host → http://172.28.0.2:8080 (mgmt0 only)
 
 1. `preprocess.py` ports the Lab 3 cleaning (`../Lab3/script/preprocess.py`: load/strip, inf→NaN, drop NaN rows, drop duplicate rows on the full row, drop constant and identical columns with `atol=1e-6`), encodes BENIGN 0 / DDoS 1 (other labels → `ValueError`), splits 70/15/15 (seed 42, the same two-stage stratified split), then keeps the 10 kernel features in §5.1 order (a missing column → `KeyError` naming it). Arrays stay **float64, unscaled**.
 2. Models (`train.py`, constants in `common.py`):
-   - DT: `DecisionTreeClassifier(max_depth=d, random_state=42)`, d ∈ `DT_DEPTHS = (6, 8, 10)`.
+   - DT: `DecisionTreeClassifier(max_depth=d, random_state=42)`, d ∈ `DT_DEPTHS = (2, 3, 4, 6, 8, 10)` (RV-12; the rule selects depth 3, 9 nodes; `depth_selection.json` also records val FPR and node counts).
    - XGB: `XGBClassifier(n_estimators=20, max_depth=d, learning_rate=XGB_LR, tree_method="hist", eval_metric="logloss", n_jobs=-1, random_state=42)`, d ∈ `XGB_DEPTHS = (4, 5, 6)`, **no early stopping** (exactly 20 trees go to the kernel), `fit(..., verbose=False)`. `XGB_LR = 0.1` (the Lab 3 value, also used in the D6 experiment).
    - `select_depth`: the smallest d whose **val** F1 ≥ best val F1 − 0.0005. The val scores of all candidates go to `outputs/metrics/depth_selection.json`.
 3. Metrics (port of Lab 3 `evaluate.compute_metrics`; DDoS positive, `zero_division=0`, `y_pred = score > 0.5`): accuracy, precision, recall, F1, macro-F1, ROC-AUC, TN/FP/FN/TP, train and predict time; val and test; for the float models **and** the integer kernel models. **Never report accuracy alone.**
@@ -442,5 +442,5 @@ Also:
 1. O1: exclude Destination Port and Init_Win_bytes_forward? Recommended yes (§4.2.1).
 2. O6: ALL = AND (consensus). The alternative is OR (more detections, more false drops).
 3. O9: inline-gateway topology. The alternative is a host-network IDS attached to a container's host-side veth (simpler compose, but it exposes host interfaces).
-4. O4: depth grids DT {6, 8, 10}, XGB {4, 5, 6} at 20 trees with the "smallest within 0.0005 val F1" rule.
+4. O4: depth grids DT {2, 3, 4, 6, 8, 10} (since RV-12), XGB {4, 5, 6} at 20 trees with the "smallest within 0.0005 val F1" rule.
 5. The report email recipients differ between slides 3 and 12.

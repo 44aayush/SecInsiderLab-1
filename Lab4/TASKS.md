@@ -505,7 +505,7 @@ The user asked to fix every REVIEW.md issue, commit and push per fix, then re-re
 - [ ] **RV-09 [O]** gate: numbers equal outputs.
 - [ ] **RV-10 [U]** submission (report 2026-12-09, code 2026-12-10, presentation 2026-12-16).
 - [x] **RV-11** CICFlowMeter-compatible flowmeter (padding rule, FIN/RST closes the record, `results` map).
-- [ ] **RV-12** DT depth grid {2, 3, 4, 6, 8, 10}.
+- [x] **RV-12** DT depth grid {2, 3, 4, 6, 8, 10}.
 - [ ] **RV-13 [H]** live false-positive check with a normal 20-byte HTTP/1.0 request.
 - [ ] **RV-14** source block only after k malicious flows; per-5-tuple drop before that.
 - [ ] **RV-15 [H]** timing medians, live per-packet cost, native vs generic.
