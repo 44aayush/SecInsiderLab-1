@@ -506,7 +506,7 @@ The user asked to fix every REVIEW.md issue, commit and push per fix, then re-re
 - [ ] **RV-10 [U]** submission (report 2026-12-09, code 2026-12-10, presentation 2026-12-16).
 - [x] **RV-11** CICFlowMeter-compatible flowmeter (padding rule, FIN/RST closes the record, `results` map).
 - [x] **RV-12** DT depth grid {2, 3, 4, 6, 8, 10}.
-- [ ] **RV-13 [H]** live false-positive check with a normal 20-byte HTTP/1.0 request.
+- [x] **RV-13 [H]** live false-positive check: three normal 20-byte HTTP/1.0 requests from the client were classified Malicious (DT and XGB) and blocked 172.28.1.20 after the third (`outputs/realtime/20261129-050514_ext0_ALL_*`).
 - [x] **RV-14** source block only after k malicious flows; per-5-tuple drop before that.
 - [x] **RV-15 [H]** timing medians/IQR (10 runs) and the Python evaluator cost; live `bpf_stats` cost and native-vs-generic throughput not measured (host-global sysctl / load generator; stated as a limitation).
 - [x] **RV-16** stage-0 per-source token bucket (`rate` map, `--rate-pps`/`--burst`).

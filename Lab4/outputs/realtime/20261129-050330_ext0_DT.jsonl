@@ -1,0 +1,2 @@
+{"src_ip": "172.28.1.20", "src_port": 52334, "dst_ip": "172.28.2.10", "dst_port": 80, "proto": "TCP", "timestamp": "29-11-2026 05:03:30 AM", "result": "Malicious", "models": "DT: Malicious", "pkts": 6}
+{"src_ip": "172.28.1.20", "src_port": 60928, "dst_ip": "172.28.2.10", "dst_port": 80, "proto": "TCP", "timestamp": "29-11-2026 05:03:50 AM", "result": "Malicious", "models": "DT: Malicious", "pkts": 6}
