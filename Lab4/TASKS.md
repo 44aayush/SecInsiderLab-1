@@ -501,7 +501,7 @@ The user asked to fix every REVIEW.md issue, commit and push per fix, then re-re
 - [x] **RV-05** detach in both XDP modes; attachment check in `Session.stop`; docker test for native mode.
 - [x] **RV-06** `script/analysis.py` → `outputs/metrics/analysis.{json,md}`.
 - [x] **RV-07** kernel robustness tests → `outputs/kernel/robustness.json`.
-- [ ] **RV-08** report revision (≤ 20 pages).
+- [x] **RV-08** report revision: 19 pages (10 pt), current evidence, related work, security limits, retakes listed in USER_COMMANDS_RUN.md.
 - [ ] **RV-09 [O]** gate: numbers equal outputs.
 - [ ] **RV-10 [U]** submission (report 2026-12-09, code 2026-12-10, presentation 2026-12-16).
 - [x] **RV-11** CICFlowMeter-compatible flowmeter (padding rule, FIN/RST closes the record, `results` map).

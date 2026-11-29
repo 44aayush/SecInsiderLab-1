@@ -164,6 +164,16 @@ Depth selection (val F1, tolerance 0.0005): DT {6: 0.99904, 8: 0.99914, 10: 0.99
 - UI API: `/api/interfaces` gives `[ext0, int0, lo]` (mgmt0 hidden). A 20 s ALL capture via the API: 41 classifications, all Normal. Browser screenshot: not produced (no Chrome); it comes from the user (T6.5).
 
 
+### 3.7 After the REVIEW.md fix loop (2026-11-29; verification host: kernel 6.8.0, 2 CPUs, Docker 29.10)
+
+§3.4–§3.6 describe the system before the loop. Current numbers (all from `outputs/` and `models/`):
+
+- **Models (RV-12):** DT depth 3 (9 nodes; grid {2, 3, 4, 6, 8, 10}, val F1 0.99867 within 0.0005 of the best 0.99914 at depth 8), XGB 20 trees depth 4 (340 nodes); 349 nodes in total. Test: DT F1 0.9986 (FP 15, FN 38, FPR 0.105 %), XGB F1 0.9989 (FP 11, FN 31, FPR 0.077 %); integer models identical; parity 100 %.
+- **Analysis (RV-06, `analysis.json`):** five split seeds DT F1 0.99861 ± 0.00026, XGB 0.99896 ± 0.00022; 96.0 % of test rows have an exact train duplicate on the six size/count features; DDoS rows with a 20-byte max are 100 % detected, the 6-byte "TCP appendix" rows 99.5 %; Python integer evaluator 4.5 µs per classification (re-measured per run; the kernel ALL classification is about 0.4 µs). The operating point is reported as expected false **flow drops** per hour (`false_flow_drops_per_hour`): a source block needs 3 false positives from one source within 10 s.
+- **Kernel (RV-11/14/16, `outputs/kernel/`):** 39/39 kernel tests; `xdp_ids` 6,656 B translated / 3,874 B JIT on this host (same-host baseline before the loop 4,896 / 2,828 B; the 5,664 B of §3.5 came from the 7.0 kernel host and is not comparable). Medians of 10 runs (ns): mid-flow 53 (60 with the default rate limiter), classifying FIN 208 (DT) / 385 (XGB) / 402 (ALL), not tracked 6.
+- **Robustness (RV-07, `robustness.json`):** Linux-profile clients (TCP timestamps) are Malicious only for 20–21-byte requests; padded-profile clients (bare segments measured 6 B, as in 2017) for every request ≤ 21 B and for zero-payload flows of ≥ 4 packets within 100 ms. Spoofed flows block a source only at the `block_after`-th malicious flow (3 by default).
+- **Live (`outputs/realtime/20261129-05*`):** normal traffic 118 flows per model, 0 Malicious, 0 drops; stub demo with `--block-after 1`: 57 drops, 2 blocks; replay 20 (ALL): 10/10 DDoS Malicious, 3 sources blocked, 0 BENIGN; RV-13: three normal 20-byte HTTP/1.0 requests were Malicious and blocked the client 172.28.1.20.
+
 ---
 
 ## 4. Architecture and design rationale
@@ -176,7 +186,8 @@ client (172.28.1.20) ──front──▶ ext0 [IDS container: XDP program xdp_i
                                   2 blocklist : source IPv4 blocked? → XDP_DROP
                                   3 flowmeter : LRU map "flows" (5-tuple → counters, sizes, IATs)
                                   4 classify  : DT / XGB tree walk over maps "nodes"/"roots" (integer)
-                                  5 filter    : Malicious → blocklist[src] = now + block_ns; XDP_DROP
+                                  2b rate     : per-source token bucket (RV-16) → XDP_DROP
+                                  5 filter    : Malicious → drop the 5-tuple (results); after block_after malicious flows in 10 s → blocklist[src] = now + block_ns (RV-14); XDP_DROP
                                PASS → ip_forward → int0 (MASQUERADE) ──back──▶ nginx 172.28.2.10 / apache 172.28.2.11
 user space (same container): agent.py / webui.py → bpftool: load, map batch, attach, dump every 1 s
 browser on the host → http://172.28.0.2:8080 (mgmt0 only)
