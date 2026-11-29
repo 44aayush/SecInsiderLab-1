@@ -38,7 +38,8 @@ EXPIRY_SLEEP_S = 0.05
 UDP_PKTS_BELOW, UDP_PAYLOAD = 7, 10
 MID_PAYLOAD, FIN_FLAGS = 100, pktbuild.FIN | pktbuild.ACK
 LEAF_ONE = 1 << 16
-TS_DOFF = pktbuild.TCP_HDR // pktbuild.WORD + pktbuild.TCP_TS_WORDS  # doff 8: 66-byte frames, no Ethernet padding
+# doff 8: 66-byte frames, no Ethernet padding
+TS_DOFF = pktbuild.TCP_HDR // pktbuild.WORD + pktbuild.TCP_TS_WORDS
 BARE_TCP_FRAME = 14 + pktbuild.IP_HDR + pktbuild.TCP_HDR  # Ethernet + IPv4 + TCP, no payload
 PAD_BYTES = ETH_MIN_FRAME - BARE_TCP_FRAME  # a bare TCP frame counts this many payload bytes
 FLOW_PKTS_AT_FIN, UDP_RECHECK_PKTS = 3, 8

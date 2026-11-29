@@ -58,7 +58,7 @@ N_STATS = len(STAT_NAMES)
 MODEL_MODES = {"DT": MODE_DT, "XGB": MODE_XGB, "ALL": MODE_ALL}
 
 # Model selection (CLAUDE.md 4.4, O4, D6).
-DT_DEPTHS = (6, 8, 10)
+DT_DEPTHS = (2, 3, 4, 6, 8, 10)
 XGB_TREES = 20
 XGB_DEPTHS = (4, 5, 6)
 XGB_LR = 0.1

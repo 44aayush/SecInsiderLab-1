@@ -1,6 +1,6 @@
 {
   "deployed_depths": {
-    "dt": 6,
+    "dt": 3,
     "xgb": 4
   },
   "dt_by_depth": {
@@ -64,10 +64,10 @@
   "ablation": {
     "all10": {
       "DT": {
-        "f1": 0.999062,
-        "fp": 4,
-        "fn": 32,
-        "fpr": 0.00028
+        "f1": 0.998619,
+        "fp": 15,
+        "fn": 38,
+        "fpr": 0.001052
       },
       "XGB": {
         "f1": 0.998906,
@@ -78,10 +78,10 @@
     },
     "size_count [0-4,9]": {
       "DT": {
-        "f1": 0.998775,
-        "fp": 10,
-        "fn": 37,
-        "fpr": 0.000701
+        "f1": 0.998671,
+        "fp": 12,
+        "fn": 39,
+        "fpr": 0.000841
       },
       "XGB": {
         "f1": 0.998697,
@@ -92,10 +92,10 @@
     },
     "no_size [0,5-8]": {
       "DT": {
-        "f1": 0.950181,
-        "fp": 1839,
-        "fn": 158,
-        "fpr": 0.128953
+        "f1": 0.9162,
+        "fp": 3444,
+        "fn": 58,
+        "fpr": 0.241498
       },
       "XGB": {
         "f1": 0.956524,
@@ -106,10 +106,10 @@
     },
     "iat_only [5-8]": {
       "DT": {
-        "f1": 0.915318,
-        "fp": 1606,
-        "fn": 1643,
-        "fpr": 0.112615
+        "f1": 0.903355,
+        "fp": 3861,
+        "fn": 204,
+        "fpr": 0.270738
       },
       "XGB": {
         "f1": 0.937898,
@@ -123,10 +123,10 @@
     "per_seed": {
       "1": {
         "DT": {
-          "f1": 0.998645,
-          "fp": 10,
-          "fn": 42,
-          "fpr": 0.000701
+          "f1": 0.998332,
+          "fp": 15,
+          "fn": 49,
+          "fpr": 0.001052
         },
         "XGB": {
           "f1": 0.998723,
@@ -137,10 +137,10 @@
       },
       "7": {
         "DT": {
-          "f1": 0.999166,
-          "fp": 3,
-          "fn": 29,
-          "fpr": 0.00021
+          "f1": 0.998749,
+          "fp": 12,
+          "fn": 36,
+          "fpr": 0.000842
         },
         "XGB": {
           "f1": 0.999114,
@@ -151,10 +151,10 @@
       },
       "42": {
         "DT": {
-          "f1": 0.998906,
-          "fp": 6,
-          "fn": 36,
-          "fpr": 0.000421
+          "f1": 0.998332,
+          "fp": 16,
+          "fn": 48,
+          "fpr": 0.001122
         },
         "XGB": {
           "f1": 0.998723,
@@ -165,10 +165,10 @@
       },
       "123": {
         "DT": {
-          "f1": 0.999245,
-          "fp": 5,
-          "fn": 24,
-          "fpr": 0.000351
+          "f1": 0.99888,
+          "fp": 14,
+          "fn": 29,
+          "fpr": 0.000982
         },
         "XGB": {
           "f1": 0.999088,
@@ -179,10 +179,10 @@
       },
       "2026": {
         "DT": {
-          "f1": 0.999192,
-          "fp": 6,
-          "fn": 25,
-          "fpr": 0.000421
+          "f1": 0.998749,
+          "fp": 12,
+          "fn": 36,
+          "fpr": 0.000842
         },
         "XGB": {
           "f1": 0.999166,
@@ -194,8 +194,8 @@
     },
     "mean": {
       "DT": {
-        "f1": 0.999031,
-        "fpr": 0.000421
+        "f1": 0.998609,
+        "fpr": 0.000968
       },
       "XGB": {
         "f1": 0.998963,
@@ -204,8 +204,8 @@
     },
     "std": {
       "DT": {
-        "f1": 0.000252,
-        "fpr": 0.000179
+        "f1": 0.000258,
+        "fpr": 0.000125
       },
       "XGB": {
         "f1": 0.000221,
@@ -234,21 +234,21 @@
     },
     "DDoS max=6": {
       "n": 7088,
-      "DT": 0.995485,
+      "DT": 0.994639,
       "XGB": 0.995626,
-      "ALL": 0.995344
+      "ALL": 0.994639
     },
     "BENIGN max=6": {
       "n": 3397,
-      "DT": 0.001178,
+      "DT": 0.003533,
       "XGB": 0.002944,
-      "ALL": 0.001178
+      "ALL": 0.002649
     },
     "BENIGN": {
       "n": 14261,
-      "DT": 0.00028,
+      "DT": 0.001052,
       "XGB": 0.000771,
-      "ALL": 0.00028
+      "ALL": 0.000701
     }
   },
   "test_ddos_max_values": {
@@ -257,17 +257,17 @@
   },
   "operating": {
     "DT": {
-      "fpr": 0.00028,
-      "false_blocks_per_hour": 1.985835
+      "fpr": 0.001052,
+      "false_blocks_per_hour": 7.446883
     },
     "XGB": {
       "fpr": 0.000771,
       "false_blocks_per_hour": 5.461048
     },
     "ALL": {
-      "fpr": 0.00028,
-      "false_blocks_per_hour": 1.985835
+      "fpr": 0.000701,
+      "false_blocks_per_hour": 4.964589
     }
   },
-  "dt_text": "|--- Fwd Packet Length Max <= 21.00\n|   |--- Total Length of Fwd Packets <= 19.00\n|   |   |--- Total Length of Fwd Packets <= 16.00\n|   |   |   |--- Fwd IAT Min <= 3167621.00\n|   |   |   |   |--- Total Length of Fwd Packets <= 9.50\n|   |   |   |   |   |--- Fwd Packet Length Mean <= 4.75\n|   |   |   |   |   |   |--- class: 0\n|   |   |   |   |   |--- Fwd Packet Length Mean >  4.75\n|   |   |   |   |   |   |--- class: 0\n|   |   |   |   |--- Total Length of Fwd Packets >  9.50\n|   |   |   |   |   |--- Fwd IAT Max <= 8183662.00\n|   |   |   |   |   |   |--- class: 0\n|   |   |   |   |   |--- Fwd IAT Max >  8183662.00\n|   |   |   |   |   |   |--- class: 1\n|   |   |   |--- Fwd IAT Min >  3167621.00\n|   |   |   |   |--- Fwd IAT Mean <= 4215956.25\n|   |   |   |   |   |--- Fwd Packet Length Mean <= 3.00\n|   |   |   |   |   |   |--- class: 0\n|   |   |   |   |   |--- Fwd Packet Length Mean >  3.00\n|   |   |   |   |   |   |--- class: 1\n|   |   |   |   |--- Fwd IAT Mean >  4215956.25\n|   |   |   |   |   |--- Fwd Packet Length Mean <= 1.50\n|   |   |   |   |   |   |--- class: 0\n|   |   |   |   |   |--- Fwd Packet Length Mean >  1.50\n|   |   |   |   |   |   |--- class: 0\n|   |   |--- Total Length of Fwd Packets >  16.00\n|   |   |   |--- Fwd IAT Total <= 1104214.00\n|   |   |   |   |--- Fwd IAT Total <= 7.00\n|   |   |   |   |   |--- Fwd IAT Mean <= 2.75\n|   |   |   |   |   |   |--- class: 0\n|   |   |   |   |   |--- Fwd IAT Mean >  2.75\n|   |   |   |   |   |   |--- class: 1\n|   |   |   |   |--- Fwd IAT Total >  7.00\n|   |   |   |   |   |--- Fwd IAT Min <= 289.50\n|   |   |   |   |   |   |--- class: 0\n|   |   |   |   |   |--- Fwd IAT Min >  289.50\n|   |   |   |   |   |   |--- class: 0\n|   |   |   |--- Fwd IAT Total >  1104214.00\n|   |   |   |   |--- Fwd IAT Min <= 121697.50\n|   |   |   |   |   |--- Fwd IAT Min <= 117.50\n|   |   |   |   |   |   |--- class: 0\n|   |   |   |   |   |--- Fwd IAT Min >  117.50\n|   |   |   |   |   |   |--- class: 1\n|   |   |   |   |--- Fwd IAT Min >  121697.50\n|   |   |   |   |   |--- class: 0\n|   |--- Total Length of Fwd Packets >  19.00\n|   |   |--- Total Fwd Packets <= 9.50\n|   |   |   |--- Fwd IAT Min <= 232249.00\n|   |   |   |   |--- Fwd IAT Total <= 188.50\n|   |   |   |   |   |--- Fwd IAT Mean <= 1.83\n|   |   |   |   |   |   |--- class: 0\n|   |   |   |   |   |--- Fwd IAT Mean >  1.83\n|   |   |   |   |   |   |--- class: 0\n|   |   |   |   |--- Fwd IAT Total >  188.50\n|   |   |   |   |   |--- Total Length of Fwd Packets <= 25.00\n|   |   |   |   |   |   |--- class: 1\n|   |   |   |   |   |--- Total Length of Fwd Packets >  25.00\n|   |   |   |   |   |   |--- class: 1\n|   |   |   |--- Fwd IAT Min >  232249.00\n|   |   |   |   |--- Fwd Packet Length Mean <= 8.00\n|   |   |   |   |   |--- class: 0\n|   |   |   |   |--- Fwd Packet Length Mean >  8.00\n|   |   |   |   |   |--- class: 1\n|   |   |--- Total Fwd Packets >  9.50\n|   |   |   |--- Fwd Packet Length Max <= 19.00\n|   |   |   |   |--- class: 0\n|   |   |   |--- Fwd Packet Length Max >  19.00\n|   |   |   |   |--- class: 1\n|--- Fwd Packet Length Max >  21.00\n|   |--- class: 0\n"
+  "dt_text": "|--- Fwd Packet Length Max <= 21.00\n|   |--- Total Length of Fwd Packets <= 19.00\n|   |   |--- Total Length of Fwd Packets <= 16.00\n|   |   |   |--- class: 0\n|   |   |--- Total Length of Fwd Packets >  16.00\n|   |   |   |--- class: 0\n|   |--- Total Length of Fwd Packets >  19.00\n|   |   |--- Fwd IAT Min <= 232249.00\n|   |   |   |--- class: 1\n|   |   |--- Fwd IAT Min >  232249.00\n|   |   |   |--- class: 0\n|--- Fwd Packet Length Max >  21.00\n|   |--- class: 0\n"
 }

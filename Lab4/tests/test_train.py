@@ -74,5 +74,11 @@ def test_main_smoke(fixture_csv: Path, tmp_path: Path) -> None:
     for name in FILES:
         assert (tmp_path / "metrics" / name).is_file(), name
     kmodel.load(models / "kernel_model.json")
+    sel = json.loads((tmp_path / "metrics" / "depth_selection.json").read_text(encoding="utf-8"))
+    for kind, depths in (("dt", common.DT_DEPTHS), ("xgb", common.XGB_DEPTHS)):
+        keys = {str(x) for x in depths}
+        assert set(sel[kind]["val_f1"]) == set(sel[kind]["val_fpr"]) == set(sel[kind]["nodes"]) == keys
+        assert all(0.0 <= f <= 1.0 for f in sel[kind]["val_fpr"].values())
+        assert all(n > 0 for n in sel[kind]["nodes"].values())
     vectors = json.loads((models / "test_vectors.json").read_text(encoding="utf-8"))
     assert set(vectors) == {"x", "dt", "xgb_margin"}

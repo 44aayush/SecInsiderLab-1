@@ -81,10 +81,12 @@ Results (test split, 33,463 flows; `outputs/metrics/`):
 
 | Model | Acc | Prec | Rec | F1 | ROC-AUC | FP | FN |
 |---|---|---|---|---|---|---:|---:|
-| Decision Tree (depth 6) | 0.9989 | 0.9998 | 0.9983 | 0.9991 | 0.9999 | 4 | 32 |
+| Decision Tree (depth 3) | 0.9984 | 0.9992 | 0.9980 | 0.9986 | 0.9993 | 15 | 38 |
 | XGBoost (20 trees, depth 4) | 0.9987 | 0.9994 | 0.9984 | 0.9989 | 0.9998 | 11 | 31 |
 
-The kernel C code matches the integer model exactly on 1,024 test vectors; the integer model matches the float model on all 33,463 test rows (100 %). Kernel cost, average ns per packet (`outputs/kernel/timing.json`): untracked packet 18; mid-flow 61 (DT), 82 (XGB), 60 (ALL); classifying packet 120 (DT), 366 (XGB), 542 (ALL). Each value is a single `BPF_PROG_TEST_RUN` average, so single runs vary by up to about 200 ns (the ALL classifying packet measured 346 to 542 ns across runs). `xdp_ids` is 5,664 B translated, 3,263 B JIT.
+The depth rule (smallest depth within 0.0005 validation F1 of the best, `outputs/metrics/depth_selection.json`) now chooses a depth-3 Decision Tree (9 nodes; the kernel model has 349 nodes in total with the 340-node XGBoost): its validation F1 is 0.99867 against 0.99914 for depth 8. The price is a higher false-positive rate on the test split, 15 FP of 14,261 benign flows (0.105 %) against 4 FP (0.028 %) for depth 6 (`outputs/metrics/analysis.md`); the integer DT ROC-AUC is 0.9985 because the kernel DT outputs hard classes.
+
+The kernel C code matches the integer model exactly on 1,024 test vectors; the integer model matches the float model on all 33,463 test rows (100 %). Kernel cost, average ns per packet (`outputs/kernel/timing.json`): untracked packet 11; mid-flow 46 (DT), 44 (XGB), 46 (ALL); classifying packet 225 (DT), 404 (XGB), 394 (ALL). Each value is a single `BPF_PROG_TEST_RUN` average, so single runs vary by up to about 200 ns (the ALL classifying packet measured 346 to 542 ns across earlier runs). `xdp_ids` is 5,664 B translated, 3,263 B JIT.
 
 Live normal traffic, 60 s per model: DT, XGB and ALL each classified 118 flows, 0 Malicious, 0 drops. Filter demo with an always-Malicious stub model (no attack tools): 55 drops, 2 blocks in 30 s.
 
