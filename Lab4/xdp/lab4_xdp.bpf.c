@@ -50,6 +50,13 @@ struct {
 
 struct {
 	__uint(type, BPF_MAP_TYPE_LRU_HASH);
+	__uint(max_entries, MAX_FLOWS);
+	__type(key, struct flow_key);
+	__type(value, struct flow_result);
+} results SEC(".maps");
+
+struct {
+	__uint(type, BPF_MAP_TYPE_LRU_HASH);
 	__uint(max_entries, MAX_BLOCKED);
 	__type(key, __u32);
 	__type(value, __u64);
@@ -188,6 +195,9 @@ static __always_inline __u32 classify(const struct ids_config *cfg, __u32 mode, 
 }
 
 /* Purpose: parse Ethernet/IPv4/TCP|UDP with bounds checks (step 1).
+ * Payload is measured like CICFlowMeter did for the training CSV (K1): the bytes after the L4
+ * header in the frame as it is on the wire, i.e. padded to the 60 B Ethernet minimum. A bare
+ * 54 B TCP segment therefore counts 6 payload bytes; a 66 B one (timestamp option) counts 0.
  * Inputs: xdp context, output. Return: 0 if tracked, -1 for anything else. */
 static __always_inline int parse_pkt(struct xdp_md *ctx, struct pkt_info *p)
 {
@@ -197,7 +207,7 @@ static __always_inline int parse_pkt(struct xdp_md *ctx, struct pkt_info *p)
 	struct iphdr *ip;
 	void *l4;
 	__u32 ihl_bytes, l4len;
-	__s32 payload;
+	__s32 payload, wire_len = (__s32)(data_end - data);
 
 	if ((void *)(eth + 1) > data_end)
 		return -1;
@@ -236,7 +246,9 @@ static __always_inline int parse_pkt(struct xdp_md *ctx, struct pkt_info *p)
 	} else {
 		return -1;
 	}
-	payload = (__s32)bpf_ntohs(ip->tot_len) - (__s32)ihl_bytes - (__s32)l4len;
+	if (wire_len < ETH_MIN_FRAME) /* the NIC pads short frames; CICFlowMeter saw the padding */
+		wire_len = ETH_MIN_FRAME;
+	payload = wire_len - (__s32)sizeof(*eth) - (__s32)ihl_bytes - (__s32)l4len;
 	if (payload < 0) /* inconsistent lengths: not tracked */
 		return -1;
 	p->payload = payload;
@@ -286,6 +298,19 @@ static __always_inline void build_features(const struct flow_state *st, __s64 *x
 	x[7] = st->pkts > 1 ? st->iat_max_ns : 0;
 	x[8] = st->pkts > 1 ? st->iat_min_ns : 0;
 	x[9] = st->act_data_pkts;
+}
+
+/* Purpose: keep the verdicts of a just-classified flow in the results map (survives FIN/RST).
+ * Inputs: flow key, flow state (already holding the verdicts). A failed update is ignored
+ * (fail open: the UI misses one row, filtering is unaffected). */
+static __always_inline void record_result(const struct flow_key *key, const struct flow_state *st)
+{
+	struct flow_result r = {
+		.classified_ns = st->classified_ns, .pkts = st->pkts, .xgb_margin = st->xgb_margin,
+		.dt_verdict = st->dt_verdict, .xgb_verdict = st->xgb_verdict, .verdict = st->verdict,
+	};
+
+	bpf_map_update_elem(&results, key, &r, BPF_ANY);
 }
 
 /* Purpose: the real-time cycle. Return: XDP_PASS or XDP_DROP. */
@@ -349,6 +374,9 @@ int xdp_ids(struct xdp_md *ctx)
 	st->verdict = verdict;
 	st->classified_ns = now;
 	stat_inc(ST_FLOWS_CLASSIFIED);
+	record_result(&p.key, st);
+	if (p.tcp_flags & (TCP_FIN | TCP_RST)) /* like CICFlowMeter: the next packet starts a new record */
+		bpf_map_delete_elem(&flows, &p.key);
 
 	if (verdict == V_MALICIOUS) {
 		__u64 until = now + cfg->block_ns;

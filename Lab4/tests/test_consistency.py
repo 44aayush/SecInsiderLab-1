@@ -36,7 +36,7 @@ def test_defines_match_common() -> None:
     defines = parse_defines()
     assert set(defines) == {
         "N_FEATURES", "MAX_NODES", "MAX_TREES", "MAX_TREE_DEPTH", "LEAF_SHIFT",
-        "CLASSIFY_MIN_PKTS", "MAX_FLOWS", "MAX_BLOCKED", "N_TEST_VECS"}
+        "CLASSIFY_MIN_PKTS", "MAX_FLOWS", "MAX_BLOCKED", "N_TEST_VECS", "ETH_MIN_FRAME"}
     for name, value in defines.items():
         assert getattr(common, name) == value, name
 

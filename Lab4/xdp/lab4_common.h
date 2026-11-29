@@ -14,6 +14,7 @@
 #define MAX_FLOWS         65536
 #define MAX_BLOCKED       65536
 #define N_TEST_VECS       1024
+#define ETH_MIN_FRAME     60 /* Ethernet minimum frame without FCS (ETH_ZLEN) */
 
 enum ids_mode { MODE_OFF = 0, MODE_DT = 1, MODE_XGB = 2, MODE_ALL = 3 };
 enum ids_verdict { V_NORMAL = 0, V_MALICIOUS = 1, V_NONE = 255 };
@@ -61,6 +62,14 @@ struct flow_state {
 		act_data_pkts, classified_ns;
 	__s64 xgb_margin;
 	__u32 dt_verdict, xgb_verdict, verdict, tcp_flags;
+};
+
+/* 40 B; last verdicts of a flow, kept after flows[key] is deleted at FIN/RST (RV-11).
+ * classified_ns 0 never appears: entries exist only once a classification ran. */
+struct flow_result {
+	__u64 classified_ns, pkts;
+	__s64 xgb_margin;
+	__u32 dt_verdict, xgb_verdict, verdict, pad;
 };
 
 struct test_vec {

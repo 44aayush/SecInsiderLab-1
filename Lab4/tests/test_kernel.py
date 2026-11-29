@@ -19,8 +19,9 @@ import bpf_ctl
 import kmodel
 import pktbuild
 import replay
-from common import (BPF_OBJ, KERNEL_MODEL_PATH, LAB4_DIR, MODE_ALL, MODE_DT, MODE_XGB, N_FEATURES,
-                    N_TEST_VECS, REPLAY_POOL_PATH, STAT_NAMES, TEST_VECTORS_PATH)
+from common import (BPF_OBJ, ETH_MIN_FRAME, KERNEL_MODEL_PATH, LAB4_DIR, MODE_ALL, MODE_DT,
+                    MODE_XGB, N_FEATURES, N_TEST_VECS, REPLAY_POOL_PATH, RESULTS_MAP, STAT_NAMES,
+                    TEST_VECTORS_PATH)
 from conftest import FIXTURES
 
 pytestmark = pytest.mark.kernel
@@ -37,6 +38,9 @@ EXPIRY_SLEEP_S = 0.05
 UDP_PKTS_BELOW, UDP_PAYLOAD = 7, 10
 MID_PAYLOAD, FIN_FLAGS = 100, pktbuild.FIN | pktbuild.ACK
 LEAF_ONE = 1 << 16
+TS_DOFF = 5 + pktbuild.TCP_TS_WORDS  # doff 8: 66-byte frames, no Ethernet padding
+PAD_BYTES = ETH_MIN_FRAME - 54  # a bare 54-byte frame counts this many payload bytes
+FLOW_PKTS_AT_FIN, UDP_RECHECK_PKTS = 3, 8
 SHORT_FRAME, DUMMY_FRAME = 20, bytes(64)
 NORMAL = {"nodes": [[-1, 0, 0, 0, 0]], "dt_root": 0, "xgb_roots": [0], "xgb_base_margin": 0}
 # DT says Malicious, XGB margin is negative: ALL must not drop.
@@ -68,9 +72,20 @@ def _stats(pin: str) -> dict[str, int]:
     return out
 
 
-def _flows(pin: str) -> list[dict[str, Any]]:
-    """Return the decoded values of the flow map."""
-    return [e["formatted"]["value"] for e in bpf_ctl.dump("flows", pin)]
+def _map_values(name: str, pin: str, src: str | None = None) -> list[dict[str, Any]]:
+    """Return the decoded values of a flow-keyed map, optionally only those of one source."""
+    return [e["formatted"]["value"] for e in bpf_ctl.dump(name, pin)
+            if src is None or e["formatted"]["key"]["saddr"] == _ip_key(src)]
+
+
+def _flows(pin: str, src: str | None = None) -> list[dict[str, Any]]:
+    """Return the decoded values of the flow map (open records)."""
+    return _map_values("flows", pin, src)
+
+
+def _results(pin: str, src: str | None = None) -> list[dict[str, Any]]:
+    """Return the decoded values of the results map (last verdicts, kept after FIN/RST)."""
+    return _map_values(RESULTS_MAP, pin, src)
 
 
 def _blocked(pin: str) -> list[int]:
@@ -95,14 +110,21 @@ def _pin() -> Iterator[str]:
 
 
 def test_flowmeter_tcp_fin(pin: str) -> None:
-    """A SYN, data, ACK, FIN flow yields the right counters and one Normal verdict."""
+    """SYN, data, ACK build the counters; the FIN classifies, records the verdict and closes."""
     _configure(pin, NORMAL, MODE_DT)
-    assert _fin_flow(pin) == [PASS] * 4
+    steps = [(pktbuild.SYN, 0), (pktbuild.PSH | pktbuild.ACK, MID_PAYLOAD), (pktbuild.ACK, 50)]
+    assert [_send(pin, pktbuild.tcp(SRC, DST, SPORT, DPORT, f, n)) for f, n in steps] == [PASS] * 3
     (flow,) = _flows(pin)
-    assert (flow["pkts"], flow["bytes"], flow["len_max"], flow["len_min"]) == (4, 150, 100, 0)
-    assert flow["act_data_pkts"] == 2
+    # The bare SYN is a 54-byte frame padded to 60: 6 payload bytes (CICFlowMeter rule).
+    assert (flow["pkts"], flow["bytes"], flow["len_max"], flow["len_min"]) == (
+        3, PAD_BYTES + MID_PAYLOAD + 50, MID_PAYLOAD, PAD_BYTES)
+    assert flow["act_data_pkts"] == FLOW_PKTS_AT_FIN
     assert 0 <= flow["iat_min_ns"] <= flow["iat_max_ns"] <= flow["last_ns"] - flow["first_ns"]
-    assert flow["classified_ns"] > 0 and flow["verdict"] == 0
+    assert flow["classified_ns"] == 0 and not _results(pin)
+    assert _send(pin, pktbuild.tcp(SRC, DST, SPORT, DPORT, FIN_FLAGS)) == PASS
+    assert not _flows(pin)
+    (res,) = _results(pin)
+    assert res["classified_ns"] > 0 and (res["pkts"], res["verdict"]) == (4, 0)
 
 
 def test_classify_trigger(pin: str) -> None:
@@ -111,9 +133,10 @@ def test_classify_trigger(pin: str) -> None:
     frame = pktbuild.udp(SRC, DST, SPORT, DPORT, UDP_PAYLOAD)
     for _ in range(UDP_PKTS_BELOW):
         _send(pin, frame)
-    assert _flows(pin)[0]["classified_ns"] == 0
+    assert not _results(pin)
     _send(pin, frame)
-    assert _flows(pin)[0]["classified_ns"] > 0
+    (res,) = _results(pin)
+    assert res["classified_ns"] > 0 and res["pkts"] == UDP_RECHECK_PKTS
 
 
 def test_filter_blocks_after_malicious(pin: str) -> None:
@@ -140,8 +163,8 @@ def test_mode_all_requires_both(pin: str) -> None:
     """ALL needs both models to agree; DT alone blocks on the same model."""
     _configure(pin, SPLIT, MODE_ALL)
     assert _fin_flow(pin)[-1] == PASS
-    (flow,) = _flows(pin)
-    assert (flow["dt_verdict"], flow["xgb_verdict"], flow["verdict"]) == (1, 0, 0)
+    (res,) = _results(pin)
+    assert (res["dt_verdict"], res["xgb_verdict"], res["verdict"]) == (1, 0, 0)
     assert not _blocked(pin)
     _configure(pin, SPLIT, MODE_DT)
     assert _fin_flow(pin, SRC2)[-1] == DROP
@@ -149,9 +172,69 @@ def test_mode_all_requires_both(pin: str) -> None:
 
 
 def test_mode_off(pin: str) -> None:
-    """With the all-zero config nothing is classified."""
+    """With the all-zero config nothing is classified and no FIN closes the record."""
     assert _fin_flow(pin)[-1] == PASS
-    assert _flows(pin)[0]["classified_ns"] == 0
+    assert not _results(pin)
+    (flow,) = _flows(pin)
+    assert (flow["pkts"], flow["classified_ns"]) == (4, 0)
+
+
+def _case_frames(src: str) -> dict[str, tuple[bytes, int]]:
+    """Return the padding-rule cases: name to (first frame, expected payload bytes)."""
+    ack = pktbuild.ACK
+    return {
+        "bare_54": (pktbuild.tcp(src, DST, SPORT, DPORT, ack), PAD_BYTES),
+        "bare_66_timestamp": (pktbuild.tcp(src, DST, SPORT, DPORT, ack, doff=TS_DOFF), 0),
+        "one_byte_55": (pktbuild.tcp(src, DST, SPORT, DPORT, ack, 1), PAD_BYTES),
+        "payload_100": (pktbuild.tcp(src, DST, SPORT, DPORT, ack, MID_PAYLOAD), MID_PAYLOAD),
+    }
+
+
+def test_padding_rule(pin: str) -> None:
+    """Payload is measured on the frame padded to 60 bytes, like CICFlowMeter (K1).
+
+    One flow per case on its own source: the case frame, then a FIN built with doff 8 (it adds 0
+    bytes and classifies). The open record is read before the FIN, the verdict after it.
+    """
+    _configure(pin, NORMAL, MODE_DT)
+    for i, name in enumerate(_case_frames(SRC)):
+        src = f"10.2.0.{i + 1}"
+        frame, expected = _case_frames(src)[name]
+        assert _send(pin, frame) == PASS
+        (flow,) = _flows(pin, src)
+        assert (flow["bytes"], flow["len_max"], flow["len_min"]) == (expected,) * 3, name
+        fin = pktbuild.tcp(src, DST, SPORT, DPORT, FIN_FLAGS, doff=TS_DOFF)
+        assert _send(pin, fin) == PASS
+        assert not _flows(pin, src)
+        assert _results(pin, src)[0]["pkts"] == 2, name
+
+
+@pytest.mark.parametrize("flag", [pktbuild.FIN, pktbuild.RST], ids=["fin", "rst"])
+def test_fin_rst_closes_record(pin: str, flag: int) -> None:
+    """FIN or RST classifies, keeps the verdict in results and deletes the flow record."""
+    _configure(pin, NORMAL, MODE_DT)
+    for flags, size in ((pktbuild.SYN, 0), (pktbuild.PSH | pktbuild.ACK, MID_PAYLOAD),
+                        (flag | pktbuild.ACK, 0)):
+        assert _send(pin, pktbuild.tcp(SRC, DST, SPORT, DPORT, flags, size)) == PASS
+    (res,) = _results(pin)
+    assert res["pkts"] == FLOW_PKTS_AT_FIN and res["classified_ns"] > 0
+    assert not _flows(pin)
+    # The next packet of the same 5-tuple starts a fresh record; results stay as they were.
+    assert _send(pin, pktbuild.tcp(SRC, DST, SPORT, DPORT, pktbuild.ACK)) == PASS
+    (flow,) = _flows(pin)
+    assert (flow["pkts"], flow["classified_ns"]) == (1, 0)
+    assert _results(pin) == [res]
+
+
+def test_powers_of_two_keep_record(pin: str) -> None:
+    """The 8th packet of a UDP flow classifies without closing the record."""
+    _configure(pin, NORMAL, MODE_DT)
+    for _ in range(UDP_RECHECK_PKTS):
+        _send(pin, pktbuild.udp(SRC, DST, SPORT, DPORT, UDP_PAYLOAD))
+    (res,) = _results(pin)
+    (flow,) = _flows(pin)
+    assert res["pkts"] == flow["pkts"] == UDP_RECHECK_PKTS
+    assert flow["classified_ns"] == res["classified_ns"] > 0
 
 
 NOT_TRACKED = {
@@ -200,7 +283,7 @@ def _replay_flows(pin: str, count: int) -> tuple[list[dict[str, Any]], dict[str,
     truth = replay.run(pin, replay.sample(replay.load_pool(), count, random.Random(7)),
                        random.Random(8))
     by_src = {}
-    for entry in bpf_ctl.dump("flows", pin):
+    for entry in bpf_ctl.dump(RESULTS_MAP, pin):
         key, value = entry["formatted"]["key"], entry["formatted"]["value"]
         by_src[socket.inet_ntoa(key["saddr"].to_bytes(4, "little"))] = value
     return truth, by_src
@@ -253,10 +336,9 @@ def _timing(pin: str, model: dict[str, Any]) -> dict[str, int]:
         timing[f"classify_fin_{mode_name}"] = _avg_ns(
             pin, pktbuild.tcp(src_fin, DST, SPORT, DPORT, FIN_FLAGS))
         # The FIN path must have classified (Normal), otherwise the number measures something else.
-        fin_flow = [e["formatted"]["value"] for e in bpf_ctl.dump("flows", pin)
-                    if e["formatted"]["key"]["saddr"] == _ip_key(src_fin)]
-        assert len(fin_flow) == 1
-        assert fin_flow[0]["classified_ns"] > 0 and fin_flow[0]["verdict"] == 0
+        fin_res = _results(pin, src_fin)
+        assert len(fin_res) == 1
+        assert fin_res[0]["classified_ns"] > 0 and fin_res[0]["verdict"] == 0
         assert not {_ip_key(src_mid), _ip_key(src_fin)} & set(_blocked(pin))
     timing["not_tracked"] = _avg_ns(pin, pktbuild.arp())
     return timing
@@ -267,14 +349,17 @@ def test_record_evidence(pin: str) -> None:
     EVIDENCE_DIR.mkdir(parents=True, exist_ok=True)
     _configure(pin, NORMAL, MODE_DT)
     _fin_flow(pin)
-    for name in ("flows", "stats"):
+    # One ACK after the FIN opens a fresh record, so flows_dump shows an open flow.
+    _send(pin, pktbuild.tcp(SRC, DST, SPORT, DPORT, pktbuild.ACK))
+    for name, file_name in (("flows", "flows_dump"), (RESULTS_MAP, "results_dump"),
+                            ("stats", "stats_dump")):
         text = json.dumps(bpf_ctl.dump(name, pin), indent=1)
-        (EVIDENCE_DIR / f"{name}_dump.json").write_text(text, encoding="utf-8")
-    # Malicious flow fixture for flowview tests: SRC2 is classified by the always-Malicious stub.
+        (EVIDENCE_DIR / f"{file_name}.json").write_text(text, encoding="utf-8")
+    # Malicious results fixture for flowview tests: SRC2 is classified by the always-Malicious stub.
     _configure(pin, kmodel.load(FIXTURES / "always_malicious.json"), MODE_ALL)
     _fin_flow(pin, SRC2)
-    text = json.dumps(bpf_ctl.dump("flows", pin), indent=1)
-    (EVIDENCE_DIR / "flows_dump_malicious.json").write_text(text, encoding="utf-8")
+    text = json.dumps(bpf_ctl.dump(RESULTS_MAP, pin), indent=1)
+    (EVIDENCE_DIR / "results_dump_malicious.json").write_text(text, encoding="utf-8")
     show = ["bpftool", "-j", "prog", "show", "pinned", f"{pin}/progs/xdp_ids"]
     size = json.loads(bpf_ctl.run(show))
     sizes = {k: size[k] for k in ("bytes_xlated", "bytes_jited")}
