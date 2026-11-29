@@ -459,7 +459,7 @@ P5 (needs T4.4 dump fixtures) ─▶ P6 (needs P5) ─▶ P7 ─▶ P8 ;  P9 def
 
 ## P8: Reproducibility and code submission (slide 12; code due 2026-12-10)
 
-- [ ] **T8.1 [S] `Lab4/README.md`, `Lab4/run.sh` and the root `README.md`.**
+- [x] **T8.1 [S] `Lab4/README.md`, `Lab4/run.sh` and the root `README.md`.** (root README Lab 4 row, requirements and quick start added 2026-11-29, RV-02)
   - The README covers prerequisites (host xdp-tools install, Docker, uv, git-lfs), one section per task with exact commands, the architecture figure of CLAUDE.md §4.1, the security note (privileged container, `docker` group), and troubleshooting.
   - `run.sh [--quick]` follows the Lab 3 style:
     1. check the CSV / lfs pointer;
@@ -490,6 +490,31 @@ P5 (needs T4.4 dump fixtures) ─▶ P6 (needs P5) ─▶ P7 ─▶ P8 ;  P9 def
 - [ ] **T9.2 [U] Submit by 2026-12-09** (recipients per CLAUDE.md §10).
 - [ ] **T9.3 [S] Presentation for 2026-12-16** (10 + 2 min; each member presents their own task).
 
+## P10: REVIEW.md fix loop (user, 2026-11-29)
+
+The user asked to fix every REVIEW.md issue, commit and push per fix, then re-review until no issue is left. IDs and acceptance criteria are those of REVIEW.md §10; [O] ticks after a task review and the verification run.
+
+- [x] **RV-01** git-lfs rule for the Lab 4 CSV; actionable run.sh message (fresh-clone check after push).
+- [x] **RV-02** spec deck restored (`Lab-4.pptx`); root README Lab 4 row, quick start and requirements.
+- [ ] **RV-03 [U]** install verification log on the authors' VM (needs sudo and the installed xdp-tools).
+- [x] **RV-04** README timings from `outputs/kernel/timing.json`; stale `report/t.txt` and `report/thesis.pdf` removed.
+- [x] **RV-05** detach in both XDP modes; attachment check in `Session.stop`; docker test for native mode.
+- [x] **RV-06** `script/analysis.py` → `outputs/metrics/analysis.{json,md}`.
+- [x] **RV-07** kernel robustness tests → `outputs/kernel/robustness.json`.
+- [x] **RV-08** report revision: 19 pages (10 pt), current evidence, related work, security limits, retakes listed in USER_COMMANDS_RUN.md.
+- [x] **RV-09 [O]** gate (2026-11-29): all suites green at `d2d0b66`; fresh clone with and without git-lfs: `run.sh --quick` exit 0; final review in REVIEW.md §12.
+- [ ] **RV-10 [U]** submission (report 2026-12-09, code 2026-12-10, presentation 2026-12-16).
+- [x] **RV-11** CICFlowMeter-compatible flowmeter (padding rule, FIN/RST closes the record, `results` map).
+- [x] **RV-12** DT depth grid {2, 3, 4, 6, 8, 10}.
+- [x] **RV-13 [H]** live false-positive check: three normal 20-byte HTTP/1.0 requests from the client were classified Malicious (DT and XGB) and blocked 172.28.1.20 after the third (`outputs/realtime/20261129-050514_ext0_ALL_*`).
+- [x] **RV-14** source block only after k malicious flows; per-5-tuple drop before that.
+- [x] **RV-15 [H]** timing medians/IQR (10 runs) and the Python evaluator cost; live `bpf_stats` cost and native-vs-generic throughput not measured (host-global sysctl / load generator; stated as a limitation).
+- [x] **RV-16** stage-0 per-source token bucket (`rate` map, `--rate-pps`/`--burst`).
+- [x] **RV-20** UI CSRF hardening (415 on non-JSON POSTs, 403 on a foreign Origin).
+- [ ] **RV-17, RV-18, RV-19** perf-event export, TC-egress handshake verification, `bpf_timer` idle sweep: documented as future work (report Discussion, REVIEW.md).
+- [x] **N1–N3** (found in the loop): run.sh without clang, Lab2 LFS rule, e2e skip on an LFS pointer.
+- [ ] **RV-21 [U]** artefact-corrected CICIDS2017: user decision.
+
 ## Review log
 
 | Date | Source | Finding | Outcome |
@@ -501,3 +526,9 @@ P5 (needs T4.4 dump fixtures) ─▶ P6 (needs P5) ─▶ P7 ─▶ P8 ;  P9 def
 | 2026-11-26 | Haiku T8.2 | `run.sh` full exit 0 (73 s); `--quick` failed: `test_kernel_parity` asserted exactly 1,024 vectors (fixture gives 439) | [S] fixed to 1 ≤ n ≤ 1,024; kernel suite 16/16 with `models/` and `models_quick/` |
 | 2026-11-26 | Haiku T5.4 + Opus | Replay 24 (ALL): 84 rows, 12 DDoS→Malicious, 12 BENIGN→Normal, 60 live Normal, client 0 FAIL; replay at start was buried under live rows → [S] spread replay over 0–80 % of the capture; recheck (another capture was already running) showed replay rows interleaved, 6/6 match labels | Done; stack and images torn down |
 | 2026-11-26 | Opus screenshot review (`Lab4/SS/`, 23 files) | Task 1 sections 1–8 and 10 OK; section 9 `xdp-filter poll` empty (output buffered through tee); SS_T3_2–4 missing; SS_T3_1 is ALL with 16 rows and "Idle" status (retake per model before timespan ends); SS_Docker_IDS shows 16 kernel tests (now 18) | Reported to the user; T2.3 open until SS_T1_9 retaken |
+| 2026-11-29 | Opus review (`REVIEW.md`) | Verdict: implementation sound, evaluation needs revision; 21 tasks (RV-01 … RV-21) | P10 fix loop started |
+| 2026-11-29 | Opus task review B1 + Haiku docker run | RV-01/02/04/05 approved (5 minor items folded into a follow-up); kernel 18/18, docker 7/7 incl. native-mode detach | Pushed (`64ca730`) |
+| 2026-11-29 | Opus task review B3a (RV-11) + scoped re-review | Padding rule, FIN/RST closes the record, `results` map; fix round 1 restored O13 (lengths validated against the real frame) and REALTIME.md; kernel 24/24, docker 7/7, live client all Normal, replay 10/10 | Pushed |
+| 2026-11-29 | Opus task review B3b (RV-12), B3c (RV-14) + re-review | DT depth 3 selected (9 nodes, FPR 0.105 %); per-5-tuple drop + source block after 3 malicious flows in 10 s; replay groups DDoS flows per source so blocks stay visible; kernel 28/28 | Pushed |
+| 2026-11-29 | Opus final whole-branch review + fix wave + minor pass; Haiku gate | C1 run.sh --quick fixed (N5); Origin normalised; O13 truncated packets; dedup/PR-AUC/latency; report 20 pages; gate green incl. fresh clones | REVIEW.md §12; loop finished, user actions remain |
+| 2026-11-29 | User request after the loop | Report: no Markdown-file or review-ID mentions (appendix lists the commands), Abstract on its own page, affidavit unnumbered, 20 pages; `USER.md` lists the user's remaining tasks with commands; Docker and temp-file clean-up | Pushed |

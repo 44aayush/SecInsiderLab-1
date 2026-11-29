@@ -26,17 +26,17 @@ import bpf_ctl
 import flowview
 import kmodel
 import replay
-from common import (BPF_OBJ, DEFAULT_BLOCK_S, DEFAULT_IFACE, DEFAULT_OUT, DEFAULT_TIMESPAN_S,
-                    KERNEL_MODEL_PATH, MAX_REPLAY, MAX_TIMESPAN_S, MGMT_IFACE, MODEL_MODES,
-                    PIN_DIR,
-                    POLL_INTERVAL_S, V_MALICIOUS, setup_logging)
+from common import (BPF_OBJ, DEFAULT_BLOCK_AFTER, DEFAULT_BLOCK_S, DEFAULT_BURST,
+                    DEFAULT_ESCALATE_S, DEFAULT_IFACE, DEFAULT_OUT, DEFAULT_RATE_PPS,
+                    DEFAULT_TIMESPAN_S, KERNEL_MODEL_PATH, MAX_BLOCK_AFTER, MAX_RATE_PPS,
+                    MAX_REPLAY, MAX_TIMESPAN_S, MGMT_IFACE, MODEL_MODES, NS_PER_S, PIN_DIR,
+                    POLL_INTERVAL_S, RESULTS_MAP, V_MALICIOUS, setup_logging)
 
 LOG = logging.getLogger(__name__)
 LOCK_DIR = Path("/run")
 SYS_NET = Path("/sys/class/net")
 IFACE_RE = re.compile(r"[A-Za-z0-9_.-]{1,15}")  # IFNAMSIZ - 1
 LOCK_MODE = 0o600
-NS_PER_S = 10**9
 MAX_BLOCK_S = 3600
 FILE_STAMP = "%Y%m%d-%H%M%S"
 FlowKey = tuple[str, int, str, int, str]
@@ -64,8 +64,11 @@ def validate_iface(name: str) -> str:
 class Session:  # pylint: disable=too-many-instance-attributes  # config + lock + replay hosts
     """One XDP capture on one interface (context manager; always detaches and unpins)."""
 
-    def __init__(self, iface: str, model: str = "ALL", model_file: Path = KERNEL_MODEL_PATH,
-                 block_s: int = DEFAULT_BLOCK_S, xdp_mode: str = "skb") -> None:
+    def __init__(  # pylint: disable=too-many-arguments,too-many-positional-arguments  # CLI knobs
+            self, iface: str, model: str = "ALL", model_file: Path = KERNEL_MODEL_PATH,
+            block_s: int = DEFAULT_BLOCK_S, xdp_mode: str = "skb",
+            block_after: int = DEFAULT_BLOCK_AFTER, rate_pps: int = DEFAULT_RATE_PPS,
+            burst: int = DEFAULT_BURST) -> None:
         """Validate the arguments; nothing touches the kernel until `start`.
 
         Args:
@@ -74,10 +77,16 @@ class Session:  # pylint: disable=too-many-instance-attributes  # config + lock 
             model_file: Kernel model JSON.
             block_s: Block duration in seconds.
             xdp_mode: "skb" or "native".
+            block_after: Malicious flows from one source (within the escalation window) that
+                get the source blocked.
+            rate_pps: Stage-0 per-source token refill rate (packets per second; 0 = off).
+            burst: Stage-0 bucket size in packets.
         """
         self.iface = validate_iface(iface)
         self.model = model.upper()
         self.model_file, self.block_s, self.xdp_mode = model_file, block_s, xdp_mode
+        self.block_after = block_after
+        self.rate_pps, self.burst = rate_pps, burst
         self.pin = f"{PIN_DIR}/{self.iface}"
         self._lock_fd: int | None = None
         self._hosts: set[int] = set()  # replay sources already used
@@ -105,7 +114,9 @@ class Session:  # pylint: disable=too-many-instance-attributes  # config + lock 
             bpf_ctl.load(BPF_OBJ, self.pin)
             bpf_ctl.batch(kmodel.batch_lines(model, self.pin))
             mode = MODEL_MODES[self.model]
-            bpf_ctl.batch([kmodel.config_line(mode, model, self.block_s * NS_PER_S, self.pin)])
+            bpf_ctl.batch([kmodel.config_line(mode, model, self.block_s * NS_PER_S, self.pin,
+                                              self.block_after, rate_pps=self.rate_pps,
+                                              burst=self.burst)])
             bpf_ctl.detach(self.iface)
             bpf_ctl.attach(self.iface, self.pin, self.xdp_mode)
         except Exception:
@@ -118,12 +129,14 @@ class Session:  # pylint: disable=too-many-instance-attributes  # config + lock 
         Returns:
             (classified flow rows, summed stats).
         """
-        rows = flowview.parse_flows(bpf_ctl.dump("flows", self.pin), MODEL_MODES[self.model],
+        rows = flowview.parse_flows(bpf_ctl.dump(RESULTS_MAP, self.pin), MODEL_MODES[self.model],
                                     time.time(), time.monotonic_ns())
         return rows, flowview.parse_stats(bpf_ctl.dump("stats", self.pin))
 
     def replay(self, flows: list[replay.Flow]) -> list[dict[str, Any]]:
         """Send dataset flows through the running program (random 10.99.x.y sources).
+
+        DDoS flows share a source in groups of `block_after` (see `replay.run`).
 
         Args:
             flows: Pool entries from `replay.pick`.
@@ -131,17 +144,26 @@ class Session:  # pylint: disable=too-many-instance-attributes  # config + lock 
         Returns:
             Ground truth per flow: src_ip, sport, label, retvals.
         """
-        return replay.run(self.pin, flows, random.Random(), self._hosts)
+        return replay.run(self.pin, flows, random.Random(), self._hosts, self.block_after)
 
     def stop(self) -> None:
         """Detach, unpin and release the lock; safe to call twice."""
         try:
             bpf_ctl.detach(self.iface)
             bpf_ctl.unpin(self.pin)
+            self._warn_if_attached()
         finally:
             if self._lock_fd is not None:
                 os.close(self._lock_fd)
                 self._lock_fd = None
+
+    def _warn_if_attached(self) -> None:
+        """Log a warning if an XDP program is still attached after detach."""
+        try:
+            if bpf_ctl.xdp_attached(self.iface):
+                LOG.warning("an XDP program is still attached to %s", self.iface)
+        except RuntimeError as exc:
+            LOG.warning("could not check XDP state of %s: %s", self.iface, exc)
 
     def __enter__(self) -> "Session":
         """Start the session.
@@ -220,6 +242,13 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     p.add_argument("--model", type=str.upper, choices=sorted(MODEL_MODES), default="ALL")
     p.add_argument("--timespan", type=_bounded(1, MAX_TIMESPAN_S), default=DEFAULT_TIMESPAN_S)
     p.add_argument("--block-seconds", type=_bounded(1, MAX_BLOCK_S), default=DEFAULT_BLOCK_S)
+    p.add_argument("--block-after", type=_bounded(1, MAX_BLOCK_AFTER), default=DEFAULT_BLOCK_AFTER,
+                   help=f"Malicious flows from one source ({DEFAULT_ESCALATE_S} s window) "
+                        "before it is blocked")
+    p.add_argument("--rate-pps", type=_bounded(0, MAX_RATE_PPS), default=DEFAULT_RATE_PPS,
+                   help="per-source packets per second the stage-0 limiter refills (0 = off)")
+    p.add_argument("--burst", type=_bounded(1, MAX_RATE_PPS), default=DEFAULT_BURST,
+                   help="per-source token bucket size in packets")
     p.add_argument("--model-file", type=Path, default=KERNEL_MODEL_PATH)
     p.add_argument("--replay", type=_bounded(0, MAX_REPLAY), default=0,
                    help="dataset flows replayed through the kernel program (half per class)")
@@ -243,10 +272,11 @@ def _capture(args: argparse.Namespace, base: Path, stop: threading.Event,
     """
     stats: dict[str, int] = {}
     truth: list[dict[str, Any]] = []
-    session = Session(args.iface, args.model, args.model_file, args.block_seconds, args.xdp_mode)
+    session = Session(args.iface, args.model, args.model_file, args.block_seconds, args.xdp_mode,
+                      args.block_after, args.rate_pps, args.burst)
     with session, open(f"{base}.jsonl", "w", encoding="utf-8") as sink:
         sched = replay.Schedule(replay.pick(args.replay) if args.replay else [], args.timespan,
-                                random.Random())
+                                random.Random(), block_after=args.block_after)
         deadline = time.monotonic() + args.timespan
         while not stop.is_set() and time.monotonic() < deadline:
             if flows := sched.due():

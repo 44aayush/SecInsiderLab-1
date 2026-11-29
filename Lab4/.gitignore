@@ -8,6 +8,8 @@ outputs_*/
 models_quick/
 # Compiled BPF objects are rebuilt by make -C xdp.
 xdp/*.o
+# latexmk output; the submitted copy is report/G8.Report4.pdf.
+report/thesis.pdf
 # LibreOffice lock files
 .~lock.*#
 # Excluded for now (user, 2026-11-26)

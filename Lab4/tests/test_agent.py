@@ -11,6 +11,8 @@ import pytest
 
 import agent
 import flowview
+from common import (DEFAULT_BLOCK_AFTER, DEFAULT_BURST, DEFAULT_RATE_PPS, MAX_BLOCK_AFTER,
+                    MAX_RATE_PPS)
 from conftest import FIXTURES
 
 IFACE = "veth0"
@@ -69,10 +71,11 @@ def _session() -> agent.Session:
 
 
 def test_session_call_order(env: FakeCtl) -> None:
-    """Start: unpin, load, two batches, detach, attach; stop: detach, unpin."""
+    """Start: unpin, load, two batches, detach, attach; stop: detach, unpin, state check."""
     with _session():
         pass
-    assert env.calls == ["unpin", "load", "batch", "batch", "detach", "attach", "detach", "unpin"]
+    assert env.calls == ["unpin", "load", "batch", "batch", "detach", "attach", "detach", "unpin",
+                         "xdp_attached"]
 
 
 def test_session_cleans_up_on_error(env: FakeCtl) -> None:
@@ -80,7 +83,36 @@ def test_session_cleans_up_on_error(env: FakeCtl) -> None:
     with pytest.raises(KeyError):
         with _session():
             raise KeyError("poll failed")
-    assert env.calls[-2:] == ["detach", "unpin"]
+    assert env.calls[-3:] == ["detach", "unpin", "xdp_attached"]
+    with _session():  # lock is free again
+        pass
+
+
+def test_stop_warns_if_still_attached(env: FakeCtl, monkeypatch: pytest.MonkeyPatch,
+                                      caplog: pytest.LogCaptureFixture) -> None:
+    """A program left on the interface after stop is logged and the lock is still released."""
+    monkeypatch.setattr(env, "xdp_attached", lambda _iface: True, raising=False)
+    session = _session()
+    with caplog.at_level("WARNING", logger=agent.LOG.name):
+        session.start()
+        session.stop()
+        session.stop()  # safe twice
+    assert "still attached" in caplog.text
+    with _session():  # lock is free again
+        pass
+
+
+def test_stop_survives_failing_attach_check(env: FakeCtl, monkeypatch: pytest.MonkeyPatch,
+                                            caplog: pytest.LogCaptureFixture) -> None:
+    """A failing attachment check is logged as a warning and the lock is still released."""
+    def boom(_iface: str) -> bool:
+        raise RuntimeError("bpftool gone")
+
+    monkeypatch.setattr(env, "xdp_attached", boom, raising=False)
+    with caplog.at_level("WARNING", logger=agent.LOG.name):
+        with _session():
+            pass
+    assert "could not check XDP state" in caplog.text
     with _session():  # lock is free again
         pass
 
@@ -115,6 +147,7 @@ def test_cli_model_case_insensitive() -> None:
 
 @pytest.mark.parametrize("flag,value", [("--timespan", "0"), ("--timespan", "3601"),
                                         ("--block-seconds", "0"), ("--block-seconds", "3601"),
+                                        ("--block-after", "0"), ("--block-after", "101"),
                                         ("--model", "RF"), ("--replay", "-1"), ("--replay", "101"),
                                         ("--replay", "x")])
 def test_cli_bounds(flag: str, value: str) -> None:
@@ -122,6 +155,86 @@ def test_cli_bounds(flag: str, value: str) -> None:
     with pytest.raises(SystemExit) as exc:
         agent.parse_args([flag, value])
     assert exc.value.code == 2
+
+
+def test_cli_block_after_default_and_bounds() -> None:
+    """--block-after defaults to 3 and accepts 1 and 100."""
+    assert agent.parse_args([]).block_after == DEFAULT_BLOCK_AFTER == 3
+    assert agent.parse_args(["--block-after", "1"]).block_after == 1
+    assert agent.parse_args(["--block-after", "100"]).block_after == MAX_BLOCK_AFTER
+
+
+def test_cli_rate_flags_default_and_bounds() -> None:
+    """--rate-pps (0..MAX) and --burst (1..MAX) default to the common.py values (RV-16)."""
+    args = agent.parse_args([])
+    assert (args.rate_pps, args.burst) == (DEFAULT_RATE_PPS, DEFAULT_BURST)
+    args = agent.parse_args(["--rate-pps", "0", "--burst", str(MAX_RATE_PPS)])
+    assert (args.rate_pps, args.burst) == (0, MAX_RATE_PPS)
+    assert agent.parse_args(["--rate-pps", str(MAX_RATE_PPS)]).rate_pps == MAX_RATE_PPS
+    for bad in (["--rate-pps", "-1"], ["--rate-pps", str(MAX_RATE_PPS + 1)], ["--burst", "0"],
+                ["--burst", str(MAX_RATE_PPS + 1)]):
+        with pytest.raises(SystemExit):
+            agent.parse_args(bad)
+
+
+def test_session_passes_rate_to_config_line(env: FakeCtl, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Session.start hands rate_pps and burst (default and explicit) to kmodel.config_line."""
+    del env
+    seen: list[dict[str, Any]] = []
+    monkeypatch.setattr(agent.kmodel, "config_line", lambda *_a, **kw: seen.append(kw) or "line")
+    for extra in ({}, {"rate_pps": 7, "burst": 9}):
+        with agent.Session(IFACE, "dt", FIXTURES / "always_malicious.json", **extra):
+            pass
+    assert seen == [{"rate_pps": DEFAULT_RATE_PPS, "burst": DEFAULT_BURST},
+                    {"rate_pps": 7, "burst": 9}]
+
+
+def test_session_passes_block_after_to_config_line(env: FakeCtl,
+                                                   monkeypatch: pytest.MonkeyPatch) -> None:
+    """Session.start hands block_after (default and explicit) to kmodel.config_line."""
+    seen: list[tuple[Any, ...]] = []
+    monkeypatch.setattr(agent.kmodel, "config_line", lambda *a, **_kw: seen.append(a) or "line")
+    for value in (None, 7):
+        extra = {} if value is None else {"block_after": value}
+        with agent.Session(IFACE, "dt", FIXTURES / "always_malicious.json", **extra):
+            pass
+    assert [a[4] for a in seen] == [DEFAULT_BLOCK_AFTER, 7]
+    assert env.calls.count("batch") == 4
+
+
+def test_main_passes_block_after_to_session(monkeypatch: pytest.MonkeyPatch,
+                                            tmp_path: Path) -> None:
+    """main builds the Session with the --block-after value as its last argument."""
+    built: list[tuple[Any, ...]] = []
+
+    class Recording(FakeSession):
+        """FakeSession that records its constructor arguments."""
+
+        def __init__(self, *args: Any) -> None:
+            """Record the arguments.
+
+            Args:
+                *args: Session arguments.
+            """
+            super().__init__(*args)
+            built.append(args)
+
+    monkeypatch.setattr(agent, "Session", Recording)
+    monkeypatch.setattr(agent, "POLL_INTERVAL_S", 0.01)
+    monkeypatch.setattr(agent, "setup_logging", lambda _out: None)
+    assert agent.main(["--timespan", "1", "--out", str(tmp_path), "--iface", IFACE,
+                       "--block-after", "5"]) == 0
+    assert built[0][5] == 5  # block_after follows iface, model, model_file, block_s, xdp_mode
+
+
+def test_session_replay_passes_block_after(env: FakeCtl, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Session.replay hands its block_after to replay.run (DDoS flows share a source)."""
+    got: list[Any] = []
+    monkeypatch.setattr(agent.replay, "run", lambda *a: got.append(a) or [])
+    del env
+    session = agent.Session(IFACE, "dt", FIXTURES / "always_malicious.json", block_after=5)
+    session.replay([])
+    assert got[0][-1] == 5
 
 
 def _row(result: str = "Normal", sport: int = 1) -> flowview.FlowRow:
@@ -181,7 +294,8 @@ class FakeSession:
         Returns:
             Fake ground truth.
         """
-        return [{"src_ip": "10.99.0.1", "sport": 1, "label": f, "retvals": [2]} for f in flows]
+        return [{"src_ip": "10.99.0.1", "sport": 1, "label": f["label"], "retvals": [2]}
+                for f in flows]
 
     def poll(self) -> tuple[list[flowview.FlowRow], dict[str, int]]:
         """Return one Malicious row and fixed stats.
@@ -216,7 +330,8 @@ def test_replay_flag_writes_ground_truth(monkeypatch: pytest.MonkeyPatch, tmp_pa
     monkeypatch.setattr(agent, "Session", FakeSession)
     monkeypatch.setattr(agent, "POLL_INTERVAL_S", 0.01)
     monkeypatch.setattr(agent, "setup_logging", lambda _out: None)
-    monkeypatch.setattr(agent.replay, "pick", lambda n: ["DDoS"] * n)
+    monkeypatch.setattr(agent.replay, "pick",
+                        lambda n: [{"label": "DDoS", "payloads": [0]} for _ in range(n)])
     monkeypatch.setattr(agent.replay, "SPREAD", 0.1)
     assert agent.main(["--timespan", "1", "--out", str(tmp_path), "--iface", IFACE,
                        "--replay", "3"]) == 0

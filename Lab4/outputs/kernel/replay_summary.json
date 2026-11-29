@@ -6,5 +6,6 @@
  "BENIGN": {
   "flows": 50,
   "malicious": 0
- }
+ },
+ "sources_blocked": 16
 }

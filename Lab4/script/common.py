@@ -14,6 +14,8 @@ DEFAULT_CSV = LAB4_DIR / "Friday-WorkingHours-Afternoon-DDos.csv"
 DEFAULT_OUT = LAB4_DIR / "outputs"
 MODELS_DIR = LAB4_DIR / "models"
 KERNEL_MODEL_PATH = MODELS_DIR / "kernel_model.json"
+FULL_CSV_SHA256 = (  # sha256 of the full Friday DDoS CSV (CLAUDE.md 3.2)
+    "646fd1282cf584bd330caf4dab51c689799b223425cf643edde172a1a655793d")
 TEST_VECTORS_PATH = MODELS_DIR / "test_vectors.json"
 BPF_OBJ = LAB4_DIR / "xdp" / "lab4_xdp.bpf.o"
 
@@ -48,15 +50,19 @@ CLASSIFY_MIN_PKTS = 8
 MAX_FLOWS = 65536
 MAX_BLOCKED = 65536
 N_TEST_VECS = 1024
+ETH_MIN_FRAME = 60  # Ethernet minimum frame without FCS; CICFlowMeter counted the padding
+NANO_TOKENS = 10**9  # one packet costs this many nano-tokens in the rate limiter (RV-16)
+RESULTS_MAP = "results"  # LRU map of the last verdicts per 5-tuple (survives FIN/RST)
 MODE_OFF, MODE_DT, MODE_XGB, MODE_ALL = 0, 1, 2, 3
 V_NORMAL, V_MALICIOUS, V_NONE = 0, 1, 255
 STAT_NAMES: tuple[str, ...] = ("ST_PKTS", "ST_PASS", "ST_DROP", "ST_FLOWS_CLASSIFIED",
-                               "ST_FLOWS_MALICIOUS", "ST_BLOCKS_ADDED", "ST_NOT_TRACKED")
+                               "ST_FLOWS_MALICIOUS", "ST_BLOCKS_ADDED", "ST_NOT_TRACKED",
+                               "ST_RATE_LIMITED")
 N_STATS = len(STAT_NAMES)
 MODEL_MODES = {"DT": MODE_DT, "XGB": MODE_XGB, "ALL": MODE_ALL}
 
 # Model selection (CLAUDE.md 4.4, O4, D6).
-DT_DEPTHS = (6, 8, 10)
+DT_DEPTHS = (2, 3, 4, 6, 8, 10)
 XGB_TREES = 20
 XGB_DEPTHS = (4, 5, 6)
 XGB_LR = 0.1
@@ -80,6 +86,13 @@ DEFAULT_IFACE = "ext0"
 DEFAULT_TIMESPAN_S = 30
 MAX_TIMESPAN_S = 3600
 DEFAULT_BLOCK_S = 60
+DEFAULT_BLOCK_AFTER = 3  # Malicious flows from one source within the window before it is blocked
+MAX_BLOCK_AFTER = 100
+DEFAULT_ESCALATE_S = 10  # escalation window (RV-14)
+DEFAULT_RATE_PPS = 1000  # stage-0 per-source token bucket refill rate (RV-16); 0 disables it
+DEFAULT_BURST = 2000  # token bucket size in packets
+MAX_RATE_PPS = 1_000_000  # upper bound of --rate-pps and --burst
+NS_PER_S = 10**9
 POLL_INTERVAL_S = 1.0
 TIMESTAMP_FMT = "%d-%m-%Y %I:%M:%S %p"
 

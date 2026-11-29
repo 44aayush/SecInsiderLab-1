@@ -109,10 +109,13 @@ echo "+ timeout 6 xdpdump -i $HOST_IF -w - | tcpdump -r - -n"
 timeout 6 xdpdump -i "$HOST_IF" -w - | tcpdump -r - -n || echo "(exit status $? -- tolerated)"
 wait "$PING_PID" 2>/dev/null || true
 
-banner "9. xdp-filter poll -i 1000 (5 s)"
-bg_ping 5
+banner "9. xdp-filter poll -i 1000 (5 s) with the source-IP rule active and a ping running"
+# The rule drops the netns pings, so the XDP_DROP rate is non-zero; the rule is removed afterwards.
+run xdp-filter ip "$NS_IP" -m src
+bg_ping 6
 try timeout -s INT 5 stdbuf -oL xdp-filter poll -i 1000
 wait "$PING_PID" 2>/dev/null || true
+run xdp-filter ip "$NS_IP" -m src -r
 
 banner "10. xdp-filter unload, then xdpdump -D (nothing loaded)"
 run xdp-filter unload "$HOST_IF"

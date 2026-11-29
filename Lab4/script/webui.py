@@ -16,6 +16,7 @@ import time
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
+from urllib.parse import urlsplit
 
 import agent
 import flowview
@@ -28,6 +29,9 @@ INDEX_HTML = LAB4_DIR / "web" / "index.html"
 MAX_BODY = 4096
 MAX_ROWS = 500
 DEFAULT_PORT = 8080
+JSON_TYPE = "application/json"
+HTTP_DEFAULT_PORT = 80
+WILDCARD_HOST = "0.0.0.0"  # not the supported setup: every Origin is refused
 FlowKey = tuple[str, int, str, int, str]
 
 
@@ -188,6 +192,37 @@ def parse_start(body: bytes, default_model: str) -> tuple[str, int, str, int]:
     return str(iface), span, model, n_replay
 
 
+def _host_port(netloc_or_origin: str) -> tuple[str | None, int] | None:
+    """Parse "scheme://host[:port]" or "//host[:port]"; return (host, port) or None if invalid."""
+    try:
+        parsed = urlsplit(netloc_or_origin)
+        return parsed.hostname, HTTP_DEFAULT_PORT if parsed.port is None else parsed.port
+    except ValueError:
+        return None
+
+
+def origin_allowed(origin: str, host: str, port: int) -> bool:
+    """Return True if an Origin header names this server's own page (RV-20).
+
+    The origin is parsed and normalised: the scheme must be http, the host must equal the bound
+    host and the port must equal the bound port, where an absent port means 80. Bound to 0.0.0.0
+    (not the supported setup) every Origin is refused: a Host-header comparison would allow DNS
+    rebinding. Requests without an Origin header (curl, the CLI) are not checked here.
+
+    Args:
+        origin: The Origin header value.
+        host: The bound host.
+        port: The bound port.
+
+    Returns:
+        True if the origin is the server's own.
+    """
+    got = _host_port(origin)
+    if host == WILDCARD_HOST or got is None or got[0] is None or urlsplit(origin).scheme != "http":
+        return False
+    return got == (host.lower(), port)
+
+
 class Handler(BaseHTTPRequestHandler):
     """HTTP routes of CLAUDE.md 5.5."""
 
@@ -233,9 +268,31 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self._send(HTTPStatus.NOT_FOUND, {"error": "not found"})
 
+    def _csrf_error(self) -> tuple[int, str] | None:
+        """Check a POST against cross-site request forgery (RV-20).
+
+        A page on another origin can send a form POST (text/plain, no preflight) to this server;
+        requiring application/json forces a CORS preflight that the server never grants, and the
+        Origin check rejects any browser request that does not come from this server's own page.
+
+        Returns:
+            (status, message) when the request must be refused, else None.
+        """
+        ctype = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+        if ctype != JSON_TYPE:
+            return HTTPStatus.UNSUPPORTED_MEDIA_TYPE, f"Content-Type must be {JSON_TYPE}"
+        origin = self.headers.get("Origin")
+        host, port = self.server.server_address[:2]
+        if origin is not None and not origin_allowed(origin, host, port):
+            return HTTPStatus.FORBIDDEN, "cross-origin request refused"
+        return None
+
     def do_POST(self) -> None:  # pylint: disable=invalid-name  # http.server naming
-        """Handle start and stop."""
+        """Handle start and stop (JSON only; same-origin only)."""
         cap = self.server.capture
+        if refused := self._csrf_error():
+            self._send(refused[0], {"error": refused[1]})
+            return
         try:
             length = int(self.headers.get("Content-Length") or 0)
         except ValueError:

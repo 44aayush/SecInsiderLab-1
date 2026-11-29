@@ -17,6 +17,7 @@ MF = 0x2000  # IPv4 "more fragments" flag
 MAC_DST, MAC_SRC = b"\x02\x00\x00\x00\x00\x01", b"\x02\x00\x00\x00\x00\x02"
 IP_HDR, TCP_HDR, UDP_HDR, WORD = 20, 20, 8, 4
 DEFAULT_TTL = 64
+TCP_TS_WORDS = 3  # TCP timestamp option (NOP NOP TS) = 12 bytes; Linux sends it on every segment
 
 
 def eth(payload: bytes, ethertype: int = ETH_IP) -> bytes:

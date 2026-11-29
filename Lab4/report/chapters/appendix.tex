@@ -1,18 +1,34 @@
 % !TeX encoding = UTF-8
 \chapter{Reproduction}\label{app:repro}
 
-All commands run from \texttt{Lab4/}. The complete, step-by-step list is in \texttt{README.md} and \texttt{USER\_COMMANDS\_RUN.md}; \texttt{bash run.sh} runs training, build and kernel tests in one go.
+All commands run from \texttt{Lab4/}. The dataset is fetched with \texttt{git lfs pull}. \texttt{bash run.sh} runs everything except Task~1 in one go (\texttt{bash run.sh --quick} uses fixture data and needs no full CSV). The stub-model command is the filter demo; the replay command produces the kernel-proof views of Section~\ref{sec:proof}, which are read in a second terminal with the \texttt{bpftool} commands while the capture runs.
 
 \begin{lstlisting}[style=bashsh]
+# environment and offline training
 uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -r requirements.txt
-.venv/bin/python script/train.py          # clean, split, depth selection, train, export, parity
+.venv/bin/python script/train.py     # clean, split, depth selection, train, export, parity
+.venv/bin/python script/analysis.py  # baselines, ablation, seeds, duplicates, operating point
 .venv/bin/pytest -m "not kernel and not docker" -q
-make -C xdp && docker compose build ids
+# BPF object, IDS image, kernel tests
+make -C xdp                          # optional: needs clang; the image builds the object too
+docker compose build ids
 docker run --rm --privileged -v "$PWD/models:/lab4/models:ro" lab4-ids:latest \
     python3 -m pytest tests/test_kernel.py -m kernel -q
+# Task 4 and the live cycle (Tasks 2 and 3)
 docker compose up -d && bash docker/task4_check.sh
-docker compose exec ids python3 script/agent.py --iface ext0 --model ALL --timespan 30
+docker compose exec ids python3 script/agent.py --iface ext0 --model ALL --timespan 60
+docker compose exec ids python3 script/agent.py --iface ext0 --model DT \
+    --model-file tests/fixtures/always_malicious.json --timespan 30 --block-seconds 20 --block-after 1
+docker compose exec ids python3 script/agent.py --iface ext0 --model ALL --timespan 120 --replay 60
+xdg-open http://172.28.0.2:8080      # web interface (host only)
+# kernel proof, in a second terminal while the replay capture runs
+docker compose exec ids bpftool net show dev ext0
+docker compose exec ids bpftool prog show name xdp_ids
+docker compose exec ids bpftool map dump pinned /sys/fs/bpf/lab4/ext0/maps/blocklist
+docker compose exec ids bpftool map lookup pinned /sys/fs/bpf/lab4/ext0/maps/config key 0 0 0 0
+docker compose down --volumes --remove-orphans
+# Task 1 (host, needs sudo and the installed xdp-tools)
 sudo bash xdp_tools/task1_demo.sh 2>&1 | tee xdp_tools/logs/task1_demo.log
+# everything except Task 1 in one go
+bash run.sh                          # bash run.sh --quick: fixture data
 \end{lstlisting}
-
-The web interface opens at \texttt{http://172.28.0.2:8080} on the host. The kernel-proof screenshots (Section~\ref{sec:proof}) use \texttt{agent.py --replay 60} with the \texttt{bpftool} commands of Section~7 of \texttt{USER\_COMMANDS\_RUN.md}.

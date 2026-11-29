@@ -84,7 +84,48 @@ def test_detach_ignores_errors(rec: Recorder) -> None:
     """Detach swallows a failing bpftool."""
     rec.result = subprocess.CompletedProcess([], 255, "", "no prog")
     bpf_ctl.detach("ext0")
-    assert rec.calls == [["bpftool", "net", "detach", "xdpgeneric", "dev", "ext0"]]
+    assert len(rec.calls) == 2
+
+
+def test_detach_tries_both_modes(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A failing generic detach does not stop the driver-mode detach."""
+    calls: list[list[str]] = []
+
+    def fake(args: list[str]) -> str:
+        calls.append(args)
+        if len(calls) == 1:
+            raise RuntimeError("no generic prog")
+        return ""
+
+    monkeypatch.setattr(bpf_ctl, "run", fake)
+    bpf_ctl.detach("ext0")
+    assert calls == [["bpftool", "net", "detach", "xdpgeneric", "dev", "ext0"],
+                     ["bpftool", "net", "detach", "xdpdrv", "dev", "ext0"]]
+
+
+@pytest.mark.parametrize("payload, expected", [
+    ([{"xdp": [{"devname": "ext0", "ifindex": 5, "kind": "xdp", "mode": "generic", "id": 7}],
+      "tc": []}], True),
+    ([{"xdp": [{"devname": "ext0", "ifindex": 5, "kind": "xdp", "mode": "driver", "id": 8}],
+      "tc": []}], True),
+    ([{"xdp": [], "tc": []}], False),
+    ([], False),
+    ([{"tc": []}], False),
+    ({"xdp": [{"id": 1}]}, True),
+    (["x"], False),
+])
+def test_xdp_attached_parses_json(rec: Recorder, payload: object, expected: bool) -> None:
+    """Any entry in the "xdp" list counts as attached; empty or missing means not."""
+    rec.result = subprocess.CompletedProcess([], 0, json.dumps(payload), "")
+    assert bpf_ctl.xdp_attached("ext0") is expected
+    assert rec.calls == [["bpftool", "-j", "net", "show", "dev", "ext0"]]
+
+
+def test_xdp_attached_malformed_json(rec: Recorder) -> None:
+    """Non-JSON output raises RuntimeError."""
+    rec.result = subprocess.CompletedProcess([], 0, "not json", "")
+    with pytest.raises(RuntimeError, match="bad bpftool"):
+        bpf_ctl.xdp_attached("ext0")
 
 
 def test_dump(rec: Recorder) -> None:

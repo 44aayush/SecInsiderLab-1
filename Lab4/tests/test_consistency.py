@@ -1,11 +1,14 @@
 """xdp/lab4_common.h and script/common.py must agree (CLAUDE.md 5.3)."""
 import re
+import struct
 from pathlib import Path
 
 import common
+import kmodel
 
 HEADER = Path(__file__).resolve().parents[1] / "xdp" / "lab4_common.h"
-STAT_COUNT = 7
+STAT_COUNT = 8
+CONFIG_BYTES = 48
 V_NONE_VALUE = 255
 
 
@@ -36,7 +39,8 @@ def test_defines_match_common() -> None:
     defines = parse_defines()
     assert set(defines) == {
         "N_FEATURES", "MAX_NODES", "MAX_TREES", "MAX_TREE_DEPTH", "LEAF_SHIFT",
-        "CLASSIFY_MIN_PKTS", "MAX_FLOWS", "MAX_BLOCKED", "N_TEST_VECS"}
+        "CLASSIFY_MIN_PKTS", "MAX_FLOWS", "MAX_BLOCKED", "N_TEST_VECS", "ETH_MIN_FRAME",
+        "NANO_TOKENS"}
     for name, value in defines.items():
         assert getattr(common, name) == value, name
 
@@ -60,7 +64,43 @@ def test_verdicts_and_stats_match_common() -> None:
         assert enums[name] == common.STAT_NAMES.index(name), name
 
 
+def test_config_struct_matches_kmodel() -> None:
+    """struct ids_config is 48 B and kmodel.CONFIG_FMT packs its fields in header order (RV-14)."""
+    text = HEADER.read_text(encoding="utf-8")
+    body = re.search(r"struct ids_config \{(.*?)\};", text, re.S)
+    assert body
+    fields = re.findall(r"(__[us]\d+)\s+(\w+);", body[1])
+    assert [n for _, n in fields] == ["mode", "n_xgb_trees", "xgb_base_margin", "block_ns",
+                                      "escalate_ns", "block_after", "rate_pps", "burst", "pad"]
+    code = {"__u32": "I", "__s64": "q", "__u64": "Q"}
+    assert "<" + "".join(code[t] for t, _ in fields) == kmodel.CONFIG_FMT
+    assert struct.calcsize(kmodel.CONFIG_FMT) == CONFIG_BYTES
+
+
+def test_block_after_limits() -> None:
+    """The RV-14 defaults are sane: 1 <= default <= max."""
+    assert 1 <= common.DEFAULT_BLOCK_AFTER <= common.MAX_BLOCK_AFTER
+
+
+def test_rate_limiter_constants_match_header() -> None:
+    """The rate defaults sit inside their bounds (RV-16)."""
+    assert parse_defines()["NANO_TOKENS"] == common.NANO_TOKENS
+    assert 0 <= common.DEFAULT_RATE_PPS <= common.MAX_RATE_PPS
+    assert 1 <= common.DEFAULT_BURST <= common.MAX_RATE_PPS
+    assert (1 << 32) * common.NANO_TOKENS < 1 << 64  # cap = burst * NANO_TOKENS cannot overflow
+
+
 def test_kernel_features_match_header() -> None:
     """Feature count and scales (CLAUDE.md 5.1)."""
     assert len(common.KERNEL_FEATURES) == parse_defines()["N_FEATURES"]
     assert [s for _, s in common.KERNEL_FEATURES] == [1, 1, 1, 1, 1000, 1000, 1000, 1000, 1000, 1]
+
+
+def test_replay_never_hits_default_limiter() -> None:
+    """Replay packets per source stay within the default burst (RV-16).
+
+    Bound 1: half of MAX_REPLAY flows are DDoS and, in the worst case, all of them come from one
+    source. Bound 2: DDoS flows share a source in groups of DEFAULT_BLOCK_AFTER.
+    """
+    assert common.MAX_REPLAY // 2 * common.REPLAY_MAX_PKTS <= common.DEFAULT_BURST
+    assert common.DEFAULT_BLOCK_AFTER * common.REPLAY_MAX_PKTS <= common.DEFAULT_BURST

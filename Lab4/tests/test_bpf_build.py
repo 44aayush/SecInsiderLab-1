@@ -10,7 +10,7 @@ XDP_DIR = Path(__file__).resolve().parents[1] / "xdp"
 OBJ = XDP_DIR / "lab4_xdp.bpf.o"
 TOOLS = ("clang", "bpftool", "llvm-objdump", "make")
 EXPECTED_SIZES = {"tree_node": 24, "ids_config": 24, "flow_key": 16, "test_vec": 80,
-                  "test_result": 16}
+                  "test_result": 16, "flow_result": 40}
 
 pytestmark = pytest.mark.skipif(
     any(shutil.which(t) is None for t in TOOLS), reason="clang/bpftool/llvm-objdump/make missing")

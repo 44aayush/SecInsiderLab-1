@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0
 /* Lab 4: in-kernel DDoS detection and filtering (CLAUDE.md 4.1, 5.1-5.3).
- * Program xdp_ids: parse, per-flow counters, DT/XGB tree walk, source blocklist.
+ * Program xdp_ids: parse, per-source rate limit, per-flow counters, DT/XGB tree walk, per-flow drop, source blocklist.
  * Program classify_test: runs the same classifier on test_vecs[] for parity tests.
  * Fail-open: every internal error returns XDP_PASS. */
 #include <linux/bpf.h>
@@ -50,10 +50,31 @@ struct {
 
 struct {
 	__uint(type, BPF_MAP_TYPE_LRU_HASH);
+	__uint(max_entries, MAX_FLOWS);
+	__type(key, struct flow_key);
+	__type(value, struct flow_result);
+} results SEC(".maps");
+
+struct {
+	__uint(type, BPF_MAP_TYPE_LRU_HASH);
 	__uint(max_entries, MAX_BLOCKED);
 	__type(key, __u32);
 	__type(value, __u64);
 } blocklist SEC(".maps");
+
+struct {
+	__uint(type, BPF_MAP_TYPE_LRU_HASH);
+	__uint(max_entries, MAX_BLOCKED);
+	__type(key, __u32);
+	__type(value, struct src_score);
+} src_score SEC(".maps");
+
+struct {
+	__uint(type, BPF_MAP_TYPE_LRU_HASH);
+	__uint(max_entries, MAX_BLOCKED);
+	__type(key, __u32);
+	__type(value, struct rate_state);
+} rate SEC(".maps");
 
 struct {
 	__uint(type, BPF_MAP_TYPE_PERCPU_ARRAY);
@@ -188,6 +209,9 @@ static __always_inline __u32 classify(const struct ids_config *cfg, __u32 mode, 
 }
 
 /* Purpose: parse Ethernet/IPv4/TCP|UDP with bounds checks (step 1).
+ * Payload is measured like CICFlowMeter did for the training CSV (K1): the bytes after the L4
+ * header in the frame as it is on the wire, i.e. padded to the 60 B Ethernet minimum. A bare
+ * 54 B TCP segment therefore counts 6 payload bytes; a 66 B one (timestamp option) counts 0.
  * Inputs: xdp context, output. Return: 0 if tracked, -1 for anything else. */
 static __always_inline int parse_pkt(struct xdp_md *ctx, struct pkt_info *p)
 {
@@ -197,7 +221,7 @@ static __always_inline int parse_pkt(struct xdp_md *ctx, struct pkt_info *p)
 	struct iphdr *ip;
 	void *l4;
 	__u32 ihl_bytes, l4len;
-	__s32 payload;
+	__s32 payload, hdrs, wire_len, frame_len = (__s32)(data_end - data);
 
 	if ((void *)(eth + 1) > data_end)
 		return -1;
@@ -236,8 +260,17 @@ static __always_inline int parse_pkt(struct xdp_md *ctx, struct pkt_info *p)
 	} else {
 		return -1;
 	}
-	payload = (__s32)bpf_ntohs(ip->tot_len) - (__s32)ihl_bytes - (__s32)l4len;
-	if (payload < 0) /* inconsistent lengths: not tracked */
+	hdrs = (__s32)(ihl_bytes + l4len);
+	/* lengths must agree with the real (unpadded) frame (O13): malformed is not tracked */
+	if ((__s32)bpf_ntohs(ip->tot_len) < hdrs || (__s32)sizeof(*eth) + hdrs > frame_len)
+		return -1;
+	/* tot_len claims more than the frame holds: a truncated IP packet is not tracked (O13) */
+	if ((__s32)sizeof(*eth) + (__s32)bpf_ntohs(ip->tot_len) > frame_len)
+		return -1;
+	/* the NIC pads short frames and CICFlowMeter counted the padding (K1) */
+	wire_len = frame_len < ETH_MIN_FRAME ? ETH_MIN_FRAME : frame_len;
+	payload = wire_len - (__s32)sizeof(*eth) - hdrs; /* >= 0: headers fit the frame */
+	if (payload < 0) /* belt and braces for the verifier's range tracking */
 		return -1;
 	p->payload = payload;
 	return 0;
@@ -288,6 +321,108 @@ static __always_inline void build_features(const struct flow_state *st, __s64 *x
 	x[9] = st->act_data_pkts;
 }
 
+/* Purpose: keep the verdicts of a just-classified flow in the results map (survives FIN/RST).
+ * Inputs: flow key, flow state (already holding the verdicts). A failed update is ignored
+ * (fail open: the UI misses one row, filtering is unaffected). */
+static __always_inline void record_result(const struct flow_key *key, const struct flow_state *st)
+{
+	struct flow_result r = {
+		.classified_ns = st->classified_ns, .pkts = st->pkts, .xgb_margin = st->xgb_margin,
+		.dt_verdict = st->dt_verdict, .xgb_verdict = st->xgb_verdict, .verdict = st->verdict,
+	};
+
+	bpf_map_update_elem(&results, key, &r, BPF_ANY);
+}
+
+/* Purpose: per-flow drop (RV-14). Inputs: config, flow key, time. Return: 1 if the 5-tuple has a
+ * Malicious verdict younger than block_ns, so it stays dropped after FIN/RST closed its record. */
+static __always_inline int flow_dropped(const struct ids_config *cfg, const struct flow_key *key,
+					__u64 now)
+{
+	struct flow_result *r = bpf_map_lookup_elem(&results, key);
+
+	return r && r->verdict == V_MALICIOUS && now - r->classified_ns < cfg->block_ns;
+}
+
+/* Purpose: count one Malicious flow against its source and block the source once block_after
+ * flows were seen within one escalate_ns window (RV-14).
+ * Security rationale: a Malicious verdict first drops only its own 5-tuple, so a single spoofed
+ * flow can no longer get an arbitrary source address blocked. An attacker who spoofs
+ * block_after flows inside the window still can; verifying the handshake is future work (RV-18).
+ * block_after 1 blocks at the first Malicious flow (the pre-RV-14 behaviour); 0 counts as 1.
+ * Inputs: config, source address, time. Failed map updates are ignored (fail open). */
+static __always_inline void escalate(const struct ids_config *cfg, __u32 saddr, __u64 now)
+{
+	struct src_score *sc = bpf_map_lookup_elem(&src_score, &saddr);
+	__u32 need = cfg->block_after ? cfg->block_after : 1;
+	__u32 count = 1;
+	int fresh = !sc || now - sc->window_start_ns >= cfg->escalate_ns;
+
+	if (!fresh) {
+		/* other CPUs may score the same source: atomic add (no return value, so it also
+		 * builds without the v3 instruction set), then read the count back */
+		__sync_fetch_and_add(&sc->count, 1);
+		count = sc->count;
+	}
+	if (count >= need) {
+		__u64 until = now + cfg->block_ns;
+
+		bpf_map_update_elem(&blocklist, &saddr, &until, BPF_ANY);
+		stat_inc(ST_BLOCKS_ADDED);
+		if (sc) /* the block is recorded; the next window starts from zero */
+			bpf_map_delete_elem(&src_score, &saddr);
+		return;
+	}
+	if (fresh) { /* no score yet or window over: start a new window */
+		struct src_score first = { .window_start_ns = now, .count = 1 };
+
+		bpf_map_update_elem(&src_score, &saddr, &first, BPF_ANY);
+	}
+}
+
+/* Purpose: stage-0 per-source token bucket (RV-16). Ported from the per-source limiter of
+ * ../Lab3/xdp/ratelimit/xdp_ratelimit.bpf.c (map keyed by source address, LRU eviction), but a
+ * token bucket (rate_pps refill, burst capacity) replaces its fixed one-second window, so a
+ * source cannot send a double burst around a window edge.
+ * Tokens are nano-tokens: a packet costs NANO_TOKENS and elapsed_ns * rate_pps adds nano-tokens
+ * directly, so no division is needed. A new source starts with a full bucket.
+ * Counters are updated without atomics: two CPUs racing on one source may grant or deny a few
+ * packets too many, which is accepted for a rate limiter. Fail open: a failed map update passes.
+ * Inputs: config, source address, time. Return: 1 if the packet is over the limit. */
+static __always_inline int rate_limited(const struct ids_config *cfg, __u32 saddr, __u64 now)
+{
+	__u64 burst = cfg->burst ? cfg->burst : 1; /* a bucket must hold one packet */
+	__u64 cap = burst * NANO_TOKENS; /* <= 2^32 * 1e9 < 2^64: no overflow */
+	struct rate_state *rs;
+	__u64 tokens, elapsed;
+
+	if (!cfg->rate_pps)
+		return 0;
+	rs = bpf_map_lookup_elem(&rate, &saddr);
+	if (!rs) { /* first packet of this source: full bucket minus this packet */
+		struct rate_state init = { .last_ns = now, .tokens = cap - NANO_TOKENS };
+
+		bpf_map_update_elem(&rate, &saddr, &init, BPF_ANY);
+		return 0;
+	}
+	elapsed = now > rs->last_ns ? now - rs->last_ns : 0; /* clock skew between CPUs */
+	/* guard elapsed * rate_pps against 64-bit overflow: past cap / rate the bucket is full */
+	if (elapsed >= cap / cfg->rate_pps)
+		tokens = cap;
+	else
+		tokens = rs->tokens + elapsed * cfg->rate_pps;
+	if (tokens > cap)
+		tokens = cap;
+	if (now > rs->last_ns) /* only move forward: CPU clocks may disagree */
+		rs->last_ns = now;
+	if (tokens < NANO_TOKENS) { /* empty: keep the partial refill, drop the packet */
+		rs->tokens = tokens;
+		return 1;
+	}
+	rs->tokens = tokens - NANO_TOKENS;
+	return 0;
+}
+
 /* Purpose: the real-time cycle. Return: XDP_PASS or XDP_DROP. */
 SEC("xdp")
 int xdp_ids(struct xdp_md *ctx)
@@ -316,6 +451,21 @@ int xdp_ids(struct xdp_md *ctx)
 		bpf_map_delete_elem(&blocklist, &p.key.saddr);
 	}
 
+	cfg = bpf_map_lookup_elem(&config, &zero);
+	if (!cfg) { /* cannot happen for an ARRAY map (index 0 always exists); the verifier needs it */
+		stat_inc(ST_PASS);
+		return XDP_PASS;
+	}
+	if (rate_limited(cfg, p.key.saddr, now)) { /* stage 0: before any flow state is created */
+		stat_inc(ST_RATE_LIMITED);
+		stat_inc(ST_DROP);
+		return XDP_DROP;
+	}
+	if (flow_dropped(cfg, &p.key, now)) {
+		stat_inc(ST_DROP);
+		return XDP_DROP;
+	}
+
 	st = bpf_map_lookup_elem(&flows, &p.key);
 	if (!st) {
 		struct flow_state init = {
@@ -333,8 +483,7 @@ int xdp_ids(struct xdp_md *ctx)
 	}
 	flow_update(st, &p, now);
 
-	cfg = bpf_map_lookup_elem(&config, &zero);
-	if (!cfg || cfg->mode == MODE_OFF ||
+	if (cfg->mode == MODE_OFF ||
 	    !((p.tcp_flags & (TCP_FIN | TCP_RST)) ||
 	      (st->pkts >= CLASSIFY_MIN_PKTS && (st->pkts & (st->pkts - 1)) == 0))) {
 		stat_inc(ST_PASS);
@@ -349,14 +498,14 @@ int xdp_ids(struct xdp_md *ctx)
 	st->verdict = verdict;
 	st->classified_ns = now;
 	stat_inc(ST_FLOWS_CLASSIFIED);
+	record_result(&p.key, st);
+	if (p.tcp_flags & (TCP_FIN | TCP_RST)) /* like CICFlowMeter: the next packet starts a new record */
+		bpf_map_delete_elem(&flows, &p.key);
 
 	if (verdict == V_MALICIOUS) {
-		__u64 until = now + cfg->block_ns;
-
-		bpf_map_update_elem(&blocklist, &p.key.saddr, &until, BPF_ANY);
-		stat_inc(ST_BLOCKS_ADDED);
 		stat_inc(ST_FLOWS_MALICIOUS);
 		stat_inc(ST_DROP);
+		escalate(cfg, p.key.saddr, now);
 		return XDP_DROP;
 	}
 	stat_inc(ST_PASS);

@@ -187,6 +187,33 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _fpr(metrics: dict[str, float | int]) -> float:
+    """False-positive rate FP / (FP + TN) from a compute_metrics dict.
+
+    Args:
+        metrics: Output of compute_metrics.
+
+    Returns:
+        The FPR, 0.0 when there are no benign samples.
+    """
+    negatives = metrics["fp"] + metrics["tn"]
+    return float(metrics["fp"] / negatives) if negatives else 0.0
+
+
+def _node_count(model: Any) -> int:
+    """Total node count of a fitted tree or boosted ensemble.
+
+    Args:
+        model: DecisionTreeClassifier or XGBClassifier.
+
+    Returns:
+        Number of nodes (all trees summed for XGBoost).
+    """
+    if hasattr(model, "tree_"):
+        return int(model.tree_.node_count)
+    return int(len(model.get_booster().trees_to_dataframe()))
+
+
 def _select(kind: str, fit: Callable, depths: tuple[int, ...], splits: pp.KernelSplits,
             selection: dict[str, Any]) -> tuple[Any, int, float]:
     """Fit every candidate depth, pick one on validation F1 only.
@@ -202,10 +229,16 @@ def _select(kind: str, fit: Callable, depths: tuple[int, ...], splits: pp.Kernel
         (selected model, selected depth, its training time).
     """
     fitted = {d: _timed(lambda d=d: fit(splits, d)) for d in depths}
-    val_f1 = {d: compute_metrics(splits.y_val, _score(m, splits.x_val))["f1"]
-              for d, (m, _) in fitted.items()}
+    val = {d: compute_metrics(splits.y_val, _score(m, splits.x_val))
+           for d, (m, _) in fitted.items()}
+    val_f1 = {d: float(v["f1"]) for d, v in val.items()}
     depth = select_depth(val_f1, common.DEPTH_F1_TOL)
-    selection[kind] = {"val_f1": {str(d): f for d, f in val_f1.items()}, "selected": depth}
+    selection[kind] = {
+        "val_f1": {str(d): f for d, f in val_f1.items()},
+        "val_fpr": {str(d): _fpr(v) for d, v in val.items()},
+        "nodes": {str(d): _node_count(m) for d, (m, _) in fitted.items()},
+        "selected": depth,
+    }
     log.info("%s val F1 by depth %s -> %d", kind, val_f1, depth)
     return fitted[depth][0], depth, fitted[depth][1]
 

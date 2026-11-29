@@ -1,0 +1,375 @@
+{
+ "notes": {
+  "request_size_sweep": "Feature vectors built from the CLAUDE.md 5.1 formulas are fed to classify_test: they bypass the flowmeter, so this shows what the model decides, not what the flowmeter measures. The spoofed-flow sections are the end-to-end path (xdp_ids).",
+  "zero_payload_flows": "Feature vectors built from the CLAUDE.md 5.1 formulas are fed to classify_test: they bypass the flowmeter, so this shows what the model decides, not what the flowmeter measures. The spoofed-flow sections are the end-to-end path (xdp_ids)."
+ },
+ "request_size_sweep": {
+  "linux/0.2ms": {
+   "ALL": [
+    20,
+    21
+   ],
+   "DT": [
+    20,
+    21
+   ],
+   "XGB": [
+    20,
+    21
+   ]
+  },
+  "linux/1ms": {
+   "ALL": [
+    20,
+    21
+   ],
+   "DT": [
+    20,
+    21
+   ],
+   "XGB": [
+    20,
+    21
+   ]
+  },
+  "linux/50ms": {
+   "ALL": [
+    20,
+    21
+   ],
+   "DT": [
+    20,
+    21
+   ],
+   "XGB": [
+    20,
+    21
+   ]
+  },
+  "padded/0.2ms": {
+   "ALL": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19,
+    20,
+    21
+   ],
+   "DT": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19,
+    20,
+    21
+   ],
+   "XGB": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19,
+    20,
+    21
+   ]
+  },
+  "padded/1ms": {
+   "ALL": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19,
+    20,
+    21
+   ],
+   "DT": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19,
+    20,
+    21
+   ],
+   "XGB": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19,
+    20,
+    21
+   ]
+  },
+  "padded/50ms": {
+   "ALL": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19,
+    20,
+    21
+   ],
+   "DT": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19,
+    20,
+    21
+   ],
+   "XGB": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19,
+    20,
+    21
+   ]
+  }
+ },
+ "spoofed_flows_block_after_1": [
+  {
+   "blocked": true,
+   "flow": 1,
+   "sport": 40000,
+   "verdict": 1
+  },
+  {
+   "blocked": true,
+   "flow": 2,
+   "sport": 40001,
+   "verdict": null
+  }
+ ],
+ "spoofed_flows_block_after_3": [
+  {
+   "blocked": false,
+   "flow": 1,
+   "sport": 40000,
+   "verdict": 1
+  },
+  {
+   "blocked": false,
+   "flow": 2,
+   "sport": 40001,
+   "verdict": 1
+  },
+  {
+   "blocked": true,
+   "flow": 3,
+   "sport": 40002,
+   "verdict": 1
+  },
+  {
+   "blocked": true,
+   "flow": 4,
+   "sport": 40003,
+   "verdict": null
+  }
+ ],
+ "zero_payload_flows": {
+  "ALL": [
+   "padded/4pkts/10us",
+   "padded/4pkts/1ms",
+   "padded/4pkts/100ms",
+   "padded/5pkts/10us",
+   "padded/5pkts/1ms",
+   "padded/5pkts/100ms",
+   "padded/6pkts/10us",
+   "padded/6pkts/1ms",
+   "padded/6pkts/100ms",
+   "padded/7pkts/10us",
+   "padded/7pkts/1ms",
+   "padded/7pkts/100ms",
+   "padded/8pkts/10us",
+   "padded/8pkts/1ms",
+   "padded/8pkts/100ms",
+   "padded/9pkts/10us",
+   "padded/9pkts/1ms",
+   "padded/9pkts/100ms"
+  ],
+  "DT": [
+   "padded/4pkts/10us",
+   "padded/4pkts/1ms",
+   "padded/4pkts/100ms",
+   "padded/5pkts/10us",
+   "padded/5pkts/1ms",
+   "padded/5pkts/100ms",
+   "padded/6pkts/10us",
+   "padded/6pkts/1ms",
+   "padded/6pkts/100ms",
+   "padded/7pkts/10us",
+   "padded/7pkts/1ms",
+   "padded/7pkts/100ms",
+   "padded/8pkts/10us",
+   "padded/8pkts/1ms",
+   "padded/8pkts/100ms",
+   "padded/9pkts/10us",
+   "padded/9pkts/1ms",
+   "padded/9pkts/100ms"
+  ],
+  "XGB": [
+   "padded/3pkts/5s",
+   "padded/4pkts/10us",
+   "padded/4pkts/1ms",
+   "padded/4pkts/100ms",
+   "padded/5pkts/10us",
+   "padded/5pkts/1ms",
+   "padded/5pkts/100ms",
+   "padded/6pkts/10us",
+   "padded/6pkts/1ms",
+   "padded/6pkts/100ms",
+   "padded/7pkts/10us",
+   "padded/7pkts/1ms",
+   "padded/7pkts/100ms",
+   "padded/8pkts/10us",
+   "padded/8pkts/1ms",
+   "padded/8pkts/100ms",
+   "padded/9pkts/10us",
+   "padded/9pkts/1ms",
+   "padded/9pkts/100ms"
+  ]
+ }
+}

@@ -18,8 +18,26 @@ LAB4_GID=$(id -g)
 export LAB4_UID LAB4_GID
 
 CSV=Friday-WorkingHours-Afternoon-DDos.csv
+CSV_MISSING=0
 if [ ! -f "$CSV" ] || head -c 24 "$CSV" | grep -q '^version https://git-lfs'; then
-  echo "$CSV is missing or a git-lfs pointer; run: git lfs pull" >&2
+  CSV_MISSING=1
+fi
+if [ "$CSV_MISSING" = 1 ] && [ "$QUICK" = 1 ]; then
+  # Quick mode trains on the fixture, so the full CSV is not needed.
+  echo "note: $CSV is missing or a git-lfs pointer; --quick uses tests/fixtures/sample_ddos.csv instead" >&2
+elif [ "$CSV_MISSING" = 1 ]; then
+  {
+    echo "$CSV is missing or a git-lfs pointer."
+    echo "Install git-lfs, then run from the repo root: git lfs install && git lfs pull"
+    REPO_ROOT=$(cd .. && pwd)
+    for lab in Lab2 Lab3; do
+      SRC="$REPO_ROOT/$lab/$CSV"
+      if [ -f "$SRC" ] && ! head -c 24 "$SRC" | grep -q '^version https://git-lfs'; then
+        echo "Alternatively copy the real file: cp $SRC $REPO_ROOT/Lab4/$CSV"
+        break
+      fi
+    done
+  } >&2
   exit 1
 fi
 
@@ -44,7 +62,11 @@ else
 fi
 
 echo "== 4/8 Build the XDP object (no root)"
-make -C xdp
+if command -v clang >/dev/null 2>&1; then
+  make -C xdp
+else
+  echo "clang not found: skipping the host BPF build (the IDS image builds the object)"
+fi
 
 echo "== 5/8 Build the IDS image"
 docker compose build ids

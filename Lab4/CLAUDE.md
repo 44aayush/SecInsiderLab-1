@@ -11,6 +11,7 @@ The user chose the **Best case** of slide 9 only: the classifier (Decision Tree 
 - **Task work starts only when the user prompts.** The user reviews these docs first.
 - **No Wednesday data (user, 2026-11-26).** The cross-day experiment was removed from the deliverable: no `Wednesday_dataset/` data, code (`crossday.py` and its tests were deleted; recoverable from commit `7ac22cd`), results or references in commits, docs, the report or the deck. The folder stays git-ignored (`Lab4/.gitignore`).
 - **Screenshots** taken by the user go to `Lab4/SS/` (names in `USER_COMMANDS_RUN.md`).
+- **Review fix loop (user, 2026-11-29):** `REVIEW.md` lists findings and tasks RV-01 … RV-21. The user asked to fix every issue, commit and push per fix, and re-review until clean; this also approves the "needs approval" items RV-11 (Option A), RV-12 and RV-14. Progress: `TASKS.md` P10 and the git-ignored ledger `../.superpowers/sdd/REVIEW/progress.md`. The verification host of the loop has no clang, bpftool, git-lfs, LaTeX or sudo: BPF builds and kernel tests run in the IDS image; the full CSV is `../Lab2/Friday-WorkingHours-Afternoon-DDos.csv` (same sha256).
 
 ---
 
@@ -54,9 +55,9 @@ Binding user instructions (2026-11-25):
 - **D8 (2026-11-26, user): the UI shows at least 20 rows, a random mix of Normal and Malicious.**
   - Opus design (slide 8 forbids attack tools): **dataset replay through the real kernel program**.
   - `train.py` writes `models/replay_flows.json`: a pool of up to 500 BENIGN + 500 DDoS rows from the **test** split whose forward packets can be rebuilt exactly. Exact means Total Fwd Packets ≤ 32 and the payload list reproduces pkts, total, max, min, mean (×1000 floor) and act_data. Each entry is `{label, payloads}`.
-  - At capture start (`agent.py --replay N`, UI "Replay dataset flows", default 20, 0..100), the session samples N/2 + N/2 at random (no fixed seed). Each flow is rebuilt as TCP packets from a random source in 10.99.0.0/16 and a random source port to 172.28.2.10:80; the last packet carries FIN|ACK.
+  - At capture start (`agent.py --replay N`, UI "Replay dataset flows", default 20, 0..100), the session samples N/2 + N/2 at random (no fixed seed). Each flow is rebuilt as TCP packets from a random source in 10.99.0.0/16 and a random source port to 172.28.2.10:80; the last packet carries FIN|ACK. Since the fix loop, every replayed segment carries the 12-byte TCP timestamp option (no frame under 60 B, so the padding rule leaves the pool payloads exact; RV-11), and DDoS flows are grouped per source in groups of `block_after` so the escalation produces visible source blocks (RV-14).
   - The packets run through the session's **pinned `xdp_ids`** with `bpftool prog run` (BPF_PROG_TEST_RUN), so the real flowmeter, model and blocklist produce the verdicts. Rows appear in the same UI table.
-  - Inter-arrival times are not reproduced (µs apart in test_run). The IAT features carry < 0.5 % of importance (§3.4). This is stated in the UI/docs, together with the replay ground-truth labels (`<out>/..._replay.json`).
+  - Inter-arrival times are not reproduced (each packet is a separate `bpftool prog run`, about 2 ms apart). The IAT features carry < 0.5 % of importance (§3.4). This is stated in the UI/docs, together with the replay ground-truth labels (`<out>/..._replay.json`).
   - No packet goes on the wire, and blocks hit only 10.99.x.y.
 
 ### 2.1 Opus design decisions (the user may override any of them at review; reasons in §4)
@@ -66,10 +67,10 @@ Binding user instructions (2026-11-25):
 | O1 | Kernel feature set = 10 forward-direction, behaviour-only CIC features (§5.1). **Destination Port and Init_Win_bytes_forward are excluded** (shortcut/fingerprint features; port 80 is exactly the demo servers' port) |
 | O2 | Trees are trained on **raw** feature values (no scaler); thresholds become integers in kernel units (§5.2) |
 | O3 | Same cleaning and 70/15/15 split as Lab 3 (the test split holds the same rows), then projection onto the 10 features |
-| O4 | Depth from validation: DT {6, 8, 10}, XGB {4, 5, 6} at 20 trees; the smallest depth whose val F1 is within 0.0005 of the best |
+| O4 | Depth from validation: DT {2, 3, 4, 6, 8, 10} (RV-12; was {6, 8, 10}), XGB {4, 5, 6} at 20 trees; the smallest depth whose val F1 is within 0.0005 of the best |
 | O5 | A flow is classified on a packet with FIN or RST, and when its packet count is a power of two and ≥ 8 |
 | O6 | `ALL` = both models; the flow is **Malicious only if DT and XGB agree** (consensus, fewer false drops) |
-| O7 | Malicious → source IPv4 is blocked for 60 s (`--block-seconds`); the classifying packet is dropped too; internal errors fail open (pass) |
+| O7 | Malicious → the classifying packet and the rest of its 5-tuple are dropped for `--block-seconds` (60 s); the source IPv4 is blocked for 60 s only after `--block-after` (3) malicious flows within a 10 s window (RV-14; `--block-after 1` restores the original immediate source block); internal errors fail open (pass) |
 | O8 | User space uses **bpftool only** (load, pin, batch map updates, attach/detach, map dumps, `prog run`); no custom C loader |
 | O9 | Topology: the IDS container is an **inline gateway** (`ext0` → XDP → forward → `int0`) in front of nginx/apache; the UI listens only on `mgmt0` |
 | O10 | Verification chain: float model ≈ Python integer model (all 33,463 test rows) **==** kernel C (exact, 1,024 vectors) |
@@ -163,6 +164,16 @@ Depth selection (val F1, tolerance 0.0005): DT {6: 0.99904, 8: 0.99914, 10: 0.99
 - UI API: `/api/interfaces` gives `[ext0, int0, lo]` (mgmt0 hidden). A 20 s ALL capture via the API: 41 classifications, all Normal. Browser screenshot: not produced (no Chrome); it comes from the user (T6.5).
 
 
+### 3.7 After the REVIEW.md fix loop (2026-11-29; verification host: kernel 6.8.0, 2 CPUs, Docker 29.10)
+
+§3.4–§3.6 describe the system before the loop. Current numbers (all from `outputs/` and `models/`):
+
+- **Models (RV-12):** DT depth 3 (9 nodes; grid {2, 3, 4, 6, 8, 10}, val F1 0.99867 within 0.0005 of the best 0.99914 at depth 8), XGB 20 trees depth 4 (340 nodes); 349 nodes in total. Test: DT F1 0.9986 (FP 15, FN 38, FPR 0.105 %), XGB F1 0.9989 (FP 11, FN 31, FPR 0.077 %); integer models identical; parity 100 %.
+- **Analysis (RV-06, `analysis.json`):** five split seeds DT F1 0.99861 ± 0.00026, XGB 0.99896 ± 0.00022; 96.0 % of test rows have an exact train duplicate on the six size/count features; DDoS rows with a 20-byte max are 100 % detected, the 6-byte "TCP appendix" rows 99.5 %; Python integer evaluator 4.6 µs per classification (re-measured per run; the kernel ALL classification is about 0.4 µs). On the 21,914 test rows without an exact train duplicate (`dedup`): DT F1 0.9990 (FPR 0.22 %), XGB 0.9993 (FPR 0.15 %); PR-AUC DT 0.9990, XGB 0.9997; in the live replay the three blocked DDoS sources passed 6, 16 and 11 packets before their block (`block_latency`). The operating point is reported as expected false **flow drops** per hour (`false_flow_drops_per_hour`): a source block needs 3 false positives from one source within 10 s.
+- **Kernel (RV-11/14/16, `outputs/kernel/`):** 40/40 kernel tests; `xdp_ids` 6,712 B translated / 3,901 B JIT on this host (same-host baseline before the loop 4,896 / 2,828 B; the 5,664 B of §3.5 came from the 7.0 kernel host and is not comparable). Medians of 10 runs (ns): mid-flow 52 (DT) / 53 (XGB) / 53 (ALL) (58 for DT with the rate limiter enabled, measured at `rate_pps` = `burst` = 1,000,000 so that it never drops), classifying FIN 210 (DT) / 383 (XGB) / 382 (ALL), not tracked 6.
+- **Robustness (RV-07, `robustness.json`):** Linux-profile clients (TCP timestamps) are Malicious only for 20–21-byte requests; padded-profile clients (bare segments measured 6 B, as in 2017) for every request ≤ 21 B and for zero-payload flows of ≥ 4 packets within 100 ms. Spoofed flows block a source only at the `block_after`-th malicious flow (3 by default).
+- **Live (`outputs/realtime/20261129-05*`):** normal traffic 118 flows per model, 0 Malicious, 0 drops; stub demo with `--block-after 1`: 57 drops, 2 blocks; replay 20 (ALL): 10/10 DDoS Malicious, 3 sources blocked, 0 BENIGN; RV-13: three normal 20-byte HTTP/1.0 requests were Malicious and blocked the client 172.28.1.20.
+
 ---
 
 ## 4. Architecture and design rationale
@@ -175,7 +186,8 @@ client (172.28.1.20) ──front──▶ ext0 [IDS container: XDP program xdp_i
                                   2 blocklist : source IPv4 blocked? → XDP_DROP
                                   3 flowmeter : LRU map "flows" (5-tuple → counters, sizes, IATs)
                                   4 classify  : DT / XGB tree walk over maps "nodes"/"roots" (integer)
-                                  5 filter    : Malicious → blocklist[src] = now + block_ns; XDP_DROP
+                                  2b rate     : per-source token bucket (RV-16) → XDP_DROP
+                                  5 filter    : Malicious → drop the 5-tuple (results); after block_after malicious flows in 10 s → blocklist[src] = now + block_ns (RV-14); XDP_DROP
                                PASS → ip_forward → int0 (MASQUERADE) ──back──▶ nginx 172.28.2.10 / apache 172.28.2.11
 user space (same container): agent.py / webui.py → bpftool: load, map batch, attach, dump every 1 s
 browser on the host → http://172.28.0.2:8080 (mgmt0 only)
@@ -203,7 +215,7 @@ browser on the host → http://172.28.0.2:8080 (mgmt0 only)
 
 1. `preprocess.py` ports the Lab 3 cleaning (`../Lab3/script/preprocess.py`: load/strip, inf→NaN, drop NaN rows, drop duplicate rows on the full row, drop constant and identical columns with `atol=1e-6`), encodes BENIGN 0 / DDoS 1 (other labels → `ValueError`), splits 70/15/15 (seed 42, the same two-stage stratified split), then keeps the 10 kernel features in §5.1 order (a missing column → `KeyError` naming it). Arrays stay **float64, unscaled**.
 2. Models (`train.py`, constants in `common.py`):
-   - DT: `DecisionTreeClassifier(max_depth=d, random_state=42)`, d ∈ `DT_DEPTHS = (6, 8, 10)`.
+   - DT: `DecisionTreeClassifier(max_depth=d, random_state=42)`, d ∈ `DT_DEPTHS = (2, 3, 4, 6, 8, 10)` (RV-12; the rule selects depth 3, 9 nodes; `depth_selection.json` also records val FPR and node counts).
    - XGB: `XGBClassifier(n_estimators=20, max_depth=d, learning_rate=XGB_LR, tree_method="hist", eval_metric="logloss", n_jobs=-1, random_state=42)`, d ∈ `XGB_DEPTHS = (4, 5, 6)`, **no early stopping** (exactly 20 trees go to the kernel), `fit(..., verbose=False)`. `XGB_LR = 0.1` (the Lab 3 value, also used in the D6 experiment).
    - `select_depth`: the smallest d whose **val** F1 ≥ best val F1 − 0.0005. The val scores of all candidates go to `outputs/metrics/depth_selection.json`.
 3. Metrics (port of Lab 3 `evaluate.compute_metrics`; DDoS positive, `zero_division=0`, `y_pred = score > 0.5`): accuracy, precision, recall, F1, macro-F1, ROC-AUC, TN/FP/FN/TP, train and predict time; val and test; for the float models **and** the integer kernel models. **Never report accuracy alone.**
@@ -212,7 +224,8 @@ browser on the host → http://172.28.0.2:8080 (mgmt0 only)
 ### 4.4 Real-time semantics
 
 - Flow key = (saddr, daddr, sport, dport, proto) as seen on ingress; the first packet's sender is the forward direction (as in CICFlowMeter for client-initiated flows).
-- Payload length = IPv4 `tot_len` − IHL·4 − L4 header (TCP `doff`·4, UDP 8). Ethernet padding is never counted.
+- Payload length (RV-11, CICFlowMeter-compatible) = `max(frame_len, 60)` − 14 − IHL·4 − L4 header (TCP `doff`·4, UDP 8): the bytes after the L4 header in a frame padded to the 60-byte Ethernet minimum. A bare segment in a 54-byte frame counts 6 bytes, as in the 2017 capture; Linux clients send the TCP timestamp option (66-byte frames) and count 0. (Before RV-11: `tot_len` − IHL·4 − L4 header, padding never counted.)
+- Flow end (RV-11): a packet with FIN or RST classifies the flow, writes `results[key]` and deletes `flows[key]`; the next packet of that 5-tuple starts a new record, as CICFlowMeter ends a flow at the first FIN. Power-of-two re-checks keep the record. The UI and the agent read `results`.
 - Timestamps: `bpf_ktime_get_ns()` (CLOCK_MONOTONIC). The agent converts to wall time with `time.time() − (time.monotonic_ns() − t_ns)/1e9`; both clocks are the same kernel clock inside the container.
 - Blocklist entries expire at `expiry_ns`; an expired entry is deleted on the next packet from that source.
 - Mode `0` (all-zero config) = flowmeter only, no classification, no drops: a safe default before the agent writes the config.
@@ -238,7 +251,7 @@ browser on the host → http://172.28.0.2:8080 (mgmt0 only)
 | 8 | `Fwd IAT Min` | `iat_min_ns`, 0 if pkts = 1 | 1000 |
 | 9 | `act_data_pkt_fwd` | `act_data_pkts` (packets with payload > 0) | 1 |
 
-CIC IAT columns are in microseconds; the kernel measures nanoseconds, hence s = 1000. All divisions are unsigned 64-bit integer divisions (floor).
+The payload of features 1–4 and 9 follows the padding rule of §4.4 (RV-11). CIC IAT columns are in microseconds; the kernel measures nanoseconds, hence s = 1000. All divisions are unsigned 64-bit integer divisions (floor).
 
 ### 5.2 Threshold and feature conversion (`export_model.py`, `kmodel.py`)
 
@@ -264,19 +277,24 @@ CIC IAT columns are in microseconds; the kernel measures nanoseconds, hence s = 
 enum ids_mode    { MODE_OFF = 0, MODE_DT = 1, MODE_XGB = 2, MODE_ALL = 3 };
 enum ids_verdict { V_NORMAL = 0, V_MALICIOUS = 1, V_NONE = 255 };
 enum ids_stat    { ST_PKTS = 0, ST_PASS, ST_DROP, ST_FLOWS_CLASSIFIED, ST_FLOWS_MALICIOUS,
-                   ST_BLOCKS_ADDED, ST_NOT_TRACKED, N_STATS };
+                   ST_BLOCKS_ADDED, ST_NOT_TRACKED, ST_RATE_LIMITED /* RV-16 */, N_STATS };
 struct tree_node  { __s64 threshold; __s32 feature; __u32 left; __u32 right; __s32 leaf; };  /* 24 B; feature < 0 = leaf */
-struct ids_config { __u32 mode; __u32 n_xgb_trees; __s64 xgb_base_margin; __u64 block_ns; };  /* 24 B */
+struct ids_config { __u32 mode; __u32 n_xgb_trees; __s64 xgb_base_margin; __u64 block_ns;
+                    __u64 escalate_ns; __u32 block_after; __u32 rate_pps; __u32 burst; __u32 pad; };  /* 48 B since RV-16 (24 B originally) */
+struct rate_state { __u64 last_ns; __u64 tokens; };  /* token bucket per source, tokens in 1e-9 packet (NANO_TOKENS = 1e9 per packet); RV-16 */
+struct src_score  { __u64 window_start_ns; __u32 count; __u32 pad; };  /* 16 B, RV-14 */
 struct flow_key   { __u32 saddr; __u32 daddr; __u16 sport; __u16 dport; __u8 proto; __u8 pad[3]; };  /* 16 B */
 struct flow_state { __u64 first_ns, last_ns, pkts, bytes, len_max, len_min, iat_max_ns, iat_min_ns,
                     act_data_pkts, classified_ns; __s64 xgb_margin;
                     __u32 dt_verdict, xgb_verdict, verdict, tcp_flags; };  /* classified_ns 0 = not yet */
+struct flow_result { __u64 classified_ns; __u64 pkts; __s64 xgb_margin;
+                    __u32 dt_verdict, xgb_verdict, verdict, pad; };  /* 40 B, RV-11 */
 struct test_vec    { __s64 x[N_FEATURES]; };
 struct test_result { __s64 xgb_margin; __u32 dt_verdict; __u32 xgb_verdict; };
 ```
 
 - Byte order: `saddr`/`daddr` as in the IP header (network order); ports in host order (`bpf_ntohs`).
-- Maps (the pin names): `config` (ARRAY 1), `nodes` (ARRAY MAX_NODES), `roots` (ARRAY MAX_TREES + 1, `__u32`), `flows` (LRU_HASH MAX_FLOWS), `blocklist` (LRU_HASH MAX_BLOCKED, `__u32` saddr → `__u64` expiry_ns), `stats` (PERCPU_ARRAY N_STATS, `__u64`), `test_vecs`, `test_results` (ARRAY N_TEST_VECS), `test_idx` (ARRAY 1, `__u32`).
+- Maps (the pin names): `config` (ARRAY 1), `nodes` (ARRAY MAX_NODES), `roots` (ARRAY MAX_TREES + 1, `__u32`), `flows` (LRU_HASH MAX_FLOWS), `results` (LRU_HASH MAX_FLOWS, flow_key → `struct flow_result`; the last verdict per 5-tuple, read by the UI and used for the per-5-tuple drop; RV-11/RV-14), `src_score` (LRU_HASH MAX_BLOCKED, `__u32` saddr → `struct src_score`; malicious flows per source in the escalation window; RV-14), `rate` (LRU_HASH MAX_BLOCKED, `__u32` saddr → `struct rate_state`; stage-0 token bucket before any flow state, `rate_pps` 0 disables it; RV-16), `blocklist` (LRU_HASH MAX_BLOCKED, `__u32` saddr → `__u64` expiry_ns), `stats` (PERCPU_ARRAY N_STATS, `__u64`), `test_vecs`, `test_results` (ARRAY N_TEST_VECS), `test_idx` (ARRAY 1, `__u32`).
 - Programs: `SEC("xdp") xdp_ids` (the cycle) and `SEC("xdp") classify_test` (reads `test_idx`, classifies `test_vecs[idx]` with DT **and** XGB, writes `test_results[idx]`, increments `test_idx`, returns `XDP_PASS`; run with `bpftool prog run … repeat 1024`). Both share the same classification functions.
 - Tree walk: bounded loop of `MAX_TREE_DEPTH + 1` steps; XGB sums trees with `bpf_loop(n_xgb_trees, …)` (n capped at MAX_TREES); a failed lookup or exhausted bound returns leaf 0 (fail open).
 - Build: `clang -O2 -g -target bpf -Wall -Werror -I/usr/include/$(uname -m)-linux-gnu` → `xdp/lab4_xdp.bpf.o` (BTF required for the JSON dumps).
@@ -304,11 +322,11 @@ A leaf is `[-1, 0, 0, 0, value]`. `kmodel.validate` raises `ValueError` if n_nod
 | `preprocess.py` | host | `load_raw`, `clean(df) -> (df, summary)`, `encode_labels`, `split_data`, `select_kernel_features(df) -> df`, `@dataclass(frozen=True) KernelSplits(x_train, x_val, x_test, y_train, y_val, y_test, feature_names)`, `preprocess(csv) -> (KernelSplits, summary)` |
 | `train.py` | host | `compute_metrics(y_true, y_score) -> dict` (Lab 3 schema), `select_depth(val_f1: dict[int, float], tol) -> int`, `fit_dt(splits, depth)`, `fit_xgb(splits, depth)`, `main(argv) -> int` (`--csv`, `--out`, `--models-dir`) |
 | `export_model.py` | host | `to_int_features(x) -> np.ndarray[int64]`, `export_dt(model) -> list[list[int]]`, `export_xgb(model) -> (base_margin_int, list[list[list[int]]])`, `build_kernel_model(dt, xgb, meta) -> dict`, `parity(dt, xgb, kmodel, x, y) -> dict`, `sample_test_vectors(x_int, y, kmodel, n, seed) -> dict` |
-| `kmodel.py` | host + image (stdlib) | `load(path)`, `save(model, path)`, `validate(model)`, `walk(nodes, root, x_int) -> int`, `dt_verdict(model, x_int)`, `xgb_margin(model, x_int)`, `xgb_verdict(margin)`, `final_verdict(mode, dt, xgb)`, `pack_node(node) -> bytes` (`struct "<qiIIi"`, 24 B), `batch_lines(model, pin_dir) -> list[str]` (nodes + roots), `config_line(mode, model, block_ns, pin_dir) -> str` |
-| `bpf_ctl.py` | image (stdlib) | `run(args: list[str]) -> str` (never `shell=True`), `load(obj, pin_dir)`, `batch(lines)`, `attach(iface, pin_dir, mode="skb")`, `detach(iface)`, `dump(map_name, pin_dir) -> list[dict]`, `prog_run(prog, pin_dir, data: bytes, repeat=1) -> tuple[int, int]` (retval, avg ns), `unpin(pin_dir)` |
+| `kmodel.py` | host + image (stdlib) | `load(path)`, `save(model, path)`, `validate(model)`, `walk(nodes, root, x_int) -> int`, `dt_verdict(model, x_int)`, `xgb_margin(model, x_int)`, `xgb_verdict(margin)`, `final_verdict(mode, dt, xgb)`, `pack_node(node) -> bytes` (`struct "<qiIIi"`, 24 B), `batch_lines(model, pin_dir) -> list[str]` (nodes + roots), `config_line(mode, model, block_ns, pin_dir, block_after, escalate_ns) -> str` (keyword defaults `DEFAULT_BLOCK_AFTER` = 3, `DEFAULT_ESCALATE_S` = 10; RV-14; plus `rate_pps` = `DEFAULT_RATE_PPS` 1000 and `burst` = `DEFAULT_BURST` 2000; RV-16) |
+| `bpf_ctl.py` | image (stdlib) | `run(args: list[str]) -> str` (never `shell=True`), `load(obj, pin_dir)`, `batch(lines)`, `attach(iface, pin_dir, mode="skb")`, `detach(iface)` (tries `xdpgeneric` and `xdpdrv`, each error ignored; RV-05), `xdp_attached(iface) -> bool` (`bpftool -j net show dev`), `dump(map_name, pin_dir) -> list[dict]`, `prog_run(prog, pin_dir, data: bytes, repeat=1) -> tuple[int, int]` (retval, avg ns), `unpin(pin_dir)` |
 | `flowview.py` | image (stdlib) | `@dataclass FlowRow(src_ip, src_port, dst_ip, dst_port, proto, timestamp, result, models, pkts)`, `parse_flows(dump, mode, now_wall, now_mono_ns) -> list[FlowRow]` (classified flows only), `parse_stats(dump) -> dict[str, int]` (per-CPU values summed) |
-| `agent.py` | image (stdlib) | `class Session` (context manager: `start()` takes the per-interface flock of §4.4 and raises `RuntimeError` if it is held, `poll() -> (rows, stats)`, `stop()`; `__exit__` always detaches, unpins and releases the lock), `validate_iface(name)`, `main(argv) -> int`. CLI: `--iface` (default `ext0`), `--model {DT,XGB,ALL}` (default ALL, case-insensitive), `--timespan` (s, 1..3600, default 30), `--block-seconds` (default 60), `--model-file` (default `models/kernel_model.json`), `--xdp-mode {skb,native}` (default skb), `--out` (default `outputs/realtime`). Prints one JSON line per new/changed classified flow; writes `<out>/<YYYYmmdd-HHMMSS>_<iface>_<model>.jsonl` and `…_summary.json` |
-| `webui.py` | image (stdlib) | `ThreadingHTTPServer`; `GET /` (web/index.html), `GET /api/interfaces` → `{"interfaces": [...], "default": "ext0"}` (mgmt0 excluded), `POST /api/start` `{iface, timespan, model}` → 202 / 400 / 409, `GET /api/flows` → `{running, remaining_s, iface, model, stats, rows}`, `POST /api/stop` → 200. CLI `--host` (default 127.0.0.1), `--port` (8080), `--model` |
+| `agent.py` | image (stdlib) | `class Session` (context manager: `start()` takes the per-interface flock of §4.4 and raises `RuntimeError` if it is held, `poll() -> (rows, stats)`, `stop()`; `__exit__` always detaches, unpins and releases the lock), `validate_iface(name)`, `main(argv) -> int`. CLI: `--iface` (default `ext0`), `--model {DT,XGB,ALL}` (default ALL, case-insensitive), `--timespan` (s, 1..3600, default 30), `--block-seconds` (default 60), `--block-after` (1..100, default 3; RV-14), `--rate-pps` (0..1e6, default 1000; 0 = off) and `--burst` (1..1e6, default 2000) (RV-16), `--model-file` (default `models/kernel_model.json`), `--xdp-mode {skb,native}` (default skb), `--out` (default `outputs/realtime`). Prints one JSON line per new/changed classified flow; writes `<out>/<YYYYmmdd-HHMMSS>_<iface>_<model>.jsonl` and `…_summary.json` |
+| `webui.py` | image (stdlib) | `ThreadingHTTPServer`; `GET /` (web/index.html), `GET /api/interfaces` → `{"interfaces": [...], "default": "ext0"}` (mgmt0 excluded), `POST /api/start` `{iface, timespan, model}` → 202 / 400 / 409, `GET /api/flows` → `{running, remaining_s, iface, model, stats, rows}`, `POST /api/stop` → 200. Both POSTs require `Content-Type: application/json` (else 415) and, if an `Origin` header is present, it must equal `http://<bound host>:<port>` (else 403) (RV-20). CLI `--host` (default 127.0.0.1), `--port` (8080), `--model` |
 
 **Input validation (trust boundary):** interface ∈ `/sys/class/net` and ≠ `mgmt0`; timespan int in [1, 3600]; model ∈ {DT, XGB, ALL}; block seconds int in [1, 3600]; JSON body ≤ 4 KB. Every subprocess call uses an argument list.
 
@@ -405,7 +423,7 @@ Also:
 
 - **XDP is ingress-only.** Forward features only; the report must say why Flow Duration and all Bwd features are absent (§4.2).
 - **Partial flows.** Flows with < 8 packets and no FIN/RST are never classified (e.g. short UDP). This is a documented limitation; the alternative (bpf_timer idle expiry) is out of scope unless the user asks.
-- **Port reuse:** a new connection with the same 5-tuple continues the old flow entry. Rare with ephemeral ports; documented.
+- **Port reuse:** since RV-11 a FIN or RST closes the record, so a new connection on the same 5-tuple starts a fresh record; only a reused 5-tuple without FIN/RST (e.g. UDP) still continues the old entry.
 - **Flow counters are not atomic** across CPUs; small races are accepted at demo rates.
 - **XGBoost** must not use early stopping in Lab 4 (exactly 20 trees go to the kernel). Pass `verbose=False` to `fit`. Read base_score from `save_config()` and convert it to a margin; check with `predict(..., output_margin=True)`.
 - **float32:** sklearn and XGBoost compare float32 inputs. Large IAT values (> 2^24 µs) can flip a split in rare cases; the parity step measures this (§5.2).
@@ -438,5 +456,5 @@ Also:
 1. O1: exclude Destination Port and Init_Win_bytes_forward? Recommended yes (§4.2.1).
 2. O6: ALL = AND (consensus). The alternative is OR (more detections, more false drops).
 3. O9: inline-gateway topology. The alternative is a host-network IDS attached to a container's host-side veth (simpler compose, but it exposes host interfaces).
-4. O4: depth grids DT {6, 8, 10}, XGB {4, 5, 6} at 20 trees with the "smallest within 0.0005 val F1" rule.
+4. O4: depth grids DT {2, 3, 4, 6, 8, 10} (since RV-12), XGB {4, 5, 6} at 20 trees with the "smallest within 0.0005 val F1" rule.
 5. The report email recipients differ between slides 3 and 12.

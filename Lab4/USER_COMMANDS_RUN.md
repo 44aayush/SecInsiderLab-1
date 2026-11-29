@@ -135,16 +135,16 @@ docker compose exec ids python3 script/agent.py --iface ext0 --model XGB --times
 docker compose exec ids python3 script/agent.py --iface ext0 --model ALL --timespan 30    # SS_T2_3
 ```
 
-Optional: `--block-seconds N` (default 60), `--xdp-mode {skb,native}` (default skb). Results are written to `outputs/realtime/`.
+Optional: `--block-seconds N` (default 60), `--block-after N` (Malicious flows from one source within 10 s before the source is blocked; 1..100, default 3), `--xdp-mode {skb,native}` (default skb). Results are written to `outputs/realtime/`.
 
 Filter demo (no attack tools): an always-Malicious stub model makes the filter fire on the client's normal traffic.
 
 ```bash
 docker compose exec ids python3 script/agent.py --iface ext0 --model DT \
-  --model-file tests/fixtures/always_malicious.json --timespan 30 --block-seconds 20      # filter demo; evidence screenshot is SS_T2_5 (client log, below)
+  --model-file tests/fixtures/always_malicious.json --timespan 30 --block-seconds 20 --block-after 1      # filter demo (--block-after 1 = first Malicious flow blocks the client, as before RV-14); evidence screenshot is SS_T2_5 (client log, below)
 ```
 
-Expect: drops greater than 0 and 2 blocks in the summary (the source is re-blocked after the 20 s expiry). Optionally, in a second terminal while it runs, watch the client fail and recover (**SS_T2_5**):
+Expect: drops greater than 0 and 2 blocks in the summary (the source is re-blocked after the 20 s expiry). With the default `--block-after 3` the client would be blocked after its third Malicious request within 10 s instead; its earlier flows are dropped one by one. Optionally, in a second terminal while it runs, watch the client fail and recover (**SS_T2_5**):
 
 ```bash
 docker compose logs -f client
@@ -180,7 +180,7 @@ Use two terminals in `Lab4/` with the stack up. Terminal B only works while A ru
 docker compose exec ids python3 script/agent.py --iface ext0 --model ALL --timespan 120 --replay 60
 ```
 
-Malicious lines appear with `DT: Malicious · XGB: Malicious` from 10.99.x.y sources. Alternative: the UI with Replay 60 and timespan 120.
+Replayed DDoS flows come in groups of 3 per source (the default `--block-after`), so Malicious sources reach the blocklist (SS_K_5); BENIGN flows have a source each and are never blocked. Malicious lines appear with `DT: Malicious · XGB: Malicious` from 10.99.x.y sources. Alternative: the UI with Replay 60 and timespan 120.
 
 **Terminal B (while A runs), one screenshot each:**
 
@@ -194,21 +194,21 @@ Expect under `xdp:` the line `ext0(3) generic id 611` (the id differs per run).
 # SS_K_2: the verified, JIT-compiled kernel program
 docker compose exec ids bpftool prog show name xdp_ids
 ```
-Expect `611: xdp  name xdp_ids … xlated 5664B  jited 3263B`.
+Expect `611: xdp  name xdp_ids … xlated 6712B  jited 3901B` (sizes after RV-14; they change with every program change).
 
 ```bash
 # SS_K_3: the model and config live in kernel maps (one command, paste in Terminal B while A runs)
 docker compose exec ids sh -c 'P=/sys/fs/bpf/lab4/ext0; echo "== maps =="; ls $P/maps; echo "== programs =="; ls $P/progs; echo "== config (mode 3 = ALL) =="; bpftool map lookup pinned $P/maps/config key 0 0 0 0; echo "== first node of the decision tree =="; bpftool map lookup pinned $P/maps/nodes key 0 0 0 0'
 ```
 - `maps` / `progs`: the model and the blocklist live in pinned kernel maps, next to the program.
-- Config: `mode: 3` = ALL, `n_xgb_trees: 20`, `block_ns: 60000000000` = 60 s block time.
-- Node 0 is the DT root: `feature 2` = Fwd Packet Length Max, its threshold, and the left/right child indices (`threshold 21, left 1, right 46` in the real run).
+- Config: `mode: 3` = ALL, `n_xgb_trees: 20`, `block_ns: 60000000000` = 60 s block time, `escalate_ns: 10000000000` = 10 s window, `block_after: 3` (the default).
+- Node 0 is the DT root: `feature 2` = Fwd Packet Length Max, its threshold, and the left/right child indices (`threshold 21, left 1, right 8` for the deployed depth-3 tree: `bpftool` prints the node as `feature 2, threshold 21, left 1, right 8`; compare `models/kernel_model.json`, `nodes[0]` = `[2, 21, 1, 8, 0]`).
 
 ```bash
 # SS_K_4: counters kept inside the XDP program
 docker compose exec ids python3 -c "import sys; sys.path.insert(0, 'script'); import bpf_ctl, flowview; print(flowview.parse_stats(bpf_ctl.dump('stats', '/sys/fs/bpf/lab4/ext0')))"
 ```
-Real run: `ST_PKTS 1202, ST_PASS 1172, ST_DROP 33, ST_FLOWS_CLASSIFIED 208, ST_FLOWS_MALICIOUS 30, ST_BLOCKS_ADDED 30, ST_NOT_TRACKED 3`. Expect `ST_FLOWS_MALICIOUS`, `ST_BLOCKS_ADDED` and `ST_DROP` all greater than 0. `ST_DROP` is at least `ST_BLOCKS_ADDED` because later packets of a blocked source are dropped too.
+Real run (2026-11-26, before RV-14, when each Malicious flow blocked its source; now `ST_BLOCKS_ADDED` is about a third of `ST_FLOWS_MALICIOUS`, one per group of 3 DDoS flows): `ST_PKTS 1202, ST_PASS 1172, ST_DROP 33, ST_FLOWS_CLASSIFIED 208, ST_FLOWS_MALICIOUS 30, ST_BLOCKS_ADDED 30, ST_NOT_TRACKED 3`. Expect `ST_FLOWS_MALICIOUS`, `ST_BLOCKS_ADDED` and `ST_DROP` all greater than 0. `ST_DROP` is at least `ST_BLOCKS_ADDED` because later packets of a blocked source are dropped too.
 
 ```bash
 # SS_K_5: the kernel blocklist
@@ -255,3 +255,19 @@ sudo xdpdump -D                      # [SUDO] no XDP program on any interface
 ```
 
 `.venv/`, `models/` and `outputs/` stay on disk. To go back to a fully clean state: `rm -rf .venv models_quick outputs_quick` (keep `models/` and `outputs/`, the report and deck reuse them).
+
+## 9. Retakes after the 2026-11-29 changes
+
+The screenshots in `SS/` were taken on 2026-11-26, before the RV changes. The report keeps them as illustrations and says so in the captions. For a fully consistent report, retake these (same file names, same commands as in the sections above):
+
+| File | Command | What changes |
+|---|---|---|
+| `SS_T1_9` | `sudo bash xdp_tools/task1_demo.sh 2>&1 \| tee xdp_tools/logs/task1_demo.log` (section 9 of the script) | `xdp-filter poll` now runs with the source-IP rule active and a ping running: non-zero `XDP_DROP` rate |
+| `SS_K_2` | `bpftool prog show name xdp_ids` (section 7) | program size (6,712 B translated / 3,901 B JIT on the verification host, `outputs/kernel/prog_sizes.json`) |
+| `SS_K_3`, `SS_K_4`, `SS_K_5`, `SS_K_6` | the section 7 `bpftool` map dumps during `agent.py --replay 60` | DT is depth 3 (9 nodes), 48-byte `config`, new maps `results`, `src_score`, `rate`; counters include `ST_RATE_LIMITED`; source blocks need `block_after` malicious flows |
+| `SS_T3_3` | UI with `ALL` (section 6) | counters of the current program |
+| `SS_DOCKER_IDS` | kernel tests in the IDS image (section 3) | 40 tests pass (was 18) |
+| `SS_T2_6` | RV-13: a normal 20-byte request is Malicious. Terminal A: `docker compose exec ids python3 script/agent.py --iface ext0 --model ALL --timespan 45`. Terminal B, within the 45 s: `for i in 1 2 3; do docker compose exec client sh -c "printf 'GET /ab HTTP/1.0\r\n\r\n' \| nc -w 3 172.28.2.10 80"; sleep 1; done` (payload `GET /ab HTTP/1.0\r\n\r\n` = 20 bytes), then `docker compose logs --tail 20 client` | the three flows from 172.28.1.20 are Malicious (DT: Malicious, XGB: Malicious), the third blocks the client (`ST_BLOCKS_ADDED` 1, many drops), later client requests fail; reference run `outputs/realtime/20261129-050514_ext0_ALL_summary.json` |
+| `SS_T2_3` | `agent.py --model ALL` (section 5) | optional: current output; crop the shell line "Found existing alias for docker compose exec" out of the image |
+| `SS_K_1`, `SS_K_2`, `SS_K_5`, `SS_K_6`, `SS_K_7` | same commands as above | crop the shell line "Found existing alias for docker compose exec" out of the images |
+| install verification log | the RV-03 commands in `REVIEW.md` (appended with `tee -a` to `xdp_tools/logs/install_verify.log`, plus `sudo xdp-loader status` and `sudo xdp-loader features lo`) | the log does not exist yet; the report says so |

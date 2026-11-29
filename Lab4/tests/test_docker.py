@@ -14,6 +14,7 @@ import pytest
 LAB_DIR = Path(__file__).resolve().parent.parent
 UI_URL = "http://172.28.0.2:8080/api/interfaces"
 CMD_TIMEOUT_S = 120
+AGENT_OUT = "/tmp/lab4-docker-tests"  # keeps test runs out of the tracked outputs/realtime/
 HTTP_TIMEOUT_S = 5
 SHORT_RUN_S = 10
 NORMAL_RUN_S = 20
@@ -73,7 +74,7 @@ def run_agent(timespan: int, model: str = "ALL") -> tuple[int, list[dict]]:
         Tuple of (exit code, flow rows: parsed stdout JSON lines that carry ``src_ip``).
     """
     res = compose("exec", "-T", "ids", "python3", "script/agent.py", "--iface", "ext0",
-                  "--model", model, "--timespan", str(timespan))
+                  "--model", model, "--timespan", str(timespan), "--out", AGENT_OUT)
     rows = []
     for line in res.stdout.splitlines():
         try:
@@ -128,6 +129,17 @@ def test_agent_short_run() -> None:
     for server in SERVERS:
         flows = [r for r in rows if r["src_ip"] == CLIENT_IP and r["dst_ip"] == server]
         assert flows, f"no flow to {server}"
+    net = compose("exec", "-T", "ids", "bpftool", "-j", "net", "show", "dev", "ext0").stdout
+    assert json.loads(net)[0]["xdp"] == [], net
+
+
+def test_agent_native_mode_detaches() -> None:
+    """A native-mode (xdpdrv) run leaves no XDP attachment on ext0 (bug K2)."""
+    require("ids")
+    res = compose("exec", "-T", "ids", "python3", "script/agent.py", "--iface", "ext0",
+                  "--model", "ALL", "--timespan", str(SHORT_RUN_S // 2), "--xdp-mode", "native",
+                  "--out", AGENT_OUT)
+    assert res.returncode == 0, res.stdout + res.stderr
     net = compose("exec", "-T", "ids", "bpftool", "-j", "net", "show", "dev", "ext0").stdout
     assert json.loads(net)[0]["xdp"] == [], net
 
