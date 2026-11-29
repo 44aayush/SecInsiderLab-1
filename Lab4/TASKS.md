@@ -507,7 +507,7 @@ The user asked to fix every REVIEW.md issue, commit and push per fix, then re-re
 - [x] **RV-11** CICFlowMeter-compatible flowmeter (padding rule, FIN/RST closes the record, `results` map).
 - [x] **RV-12** DT depth grid {2, 3, 4, 6, 8, 10}.
 - [ ] **RV-13 [H]** live false-positive check with a normal 20-byte HTTP/1.0 request.
-- [ ] **RV-14** source block only after k malicious flows; per-5-tuple drop before that.
+- [x] **RV-14** source block only after k malicious flows; per-5-tuple drop before that.
 - [ ] **RV-15 [H]** timing medians, live per-packet cost, native vs generic.
 - [ ] **RV-16 … RV-20** P2 items (rate limiter, perf events, TC egress handshake check, idle timer, UI CSRF): implemented where feasible, otherwise documented as future work.
 - [ ] **RV-21 [U]** artefact-corrected CICIDS2017: user decision.
@@ -526,3 +526,4 @@ The user asked to fix every REVIEW.md issue, commit and push per fix, then re-re
 | 2026-11-29 | Opus review (`REVIEW.md`) | Verdict: implementation sound, evaluation needs revision; 21 tasks (RV-01 … RV-21) | P10 fix loop started |
 | 2026-11-29 | Opus task review B1 + Haiku docker run | RV-01/02/04/05 approved (5 minor items folded into a follow-up); kernel 18/18, docker 7/7 incl. native-mode detach | Pushed (`64ca730`) |
 | 2026-11-29 | Opus task review B3a (RV-11) + scoped re-review | Padding rule, FIN/RST closes the record, `results` map; fix round 1 restored O13 (lengths validated against the real frame) and REALTIME.md; kernel 24/24, docker 7/7, live client all Normal, replay 10/10 | Pushed |
+| 2026-11-29 | Opus task review B3b (RV-12), B3c (RV-14) + re-review | DT depth 3 selected (9 nodes, FPR 0.105 %); per-5-tuple drop + source block after 3 malicious flows in 10 s; replay groups DDoS flows per source so blocks stay visible; kernel 28/28 | Pushed |
