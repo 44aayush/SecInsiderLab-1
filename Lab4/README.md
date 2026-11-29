@@ -2,6 +2,8 @@
 
 Group G8. One XDP program (`xdp/lab4_xdp.bpf.c`) captures packets, computes flow features, classifies each flow with a Decision Tree and/or XGBoost (trees stored in BPF maps) and drops Malicious flows and blocks a source after repeated Malicious flows. User space only trains offline, loads the model, configures the program and displays results. Spec: `Lab-4.pptx`. Design details and decisions: `CLAUDE.md`.
 
+Your remaining steps (Task 1 with sudo, screenshots, submission): [USER.md](USER.md).
+
 ## Architecture
 
 ```
