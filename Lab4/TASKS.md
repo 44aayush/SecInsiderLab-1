@@ -500,7 +500,7 @@ The user asked to fix every REVIEW.md issue, commit and push per fix, then re-re
 - [x] **RV-04** README timings from `outputs/kernel/timing.json`; stale `report/t.txt` and `report/thesis.pdf` removed.
 - [x] **RV-05** detach in both XDP modes; attachment check in `Session.stop`; docker test for native mode.
 - [x] **RV-06** `script/analysis.py` → `outputs/metrics/analysis.{json,md}`.
-- [ ] **RV-07** kernel robustness tests → `outputs/kernel/robustness.json`.
+- [x] **RV-07** kernel robustness tests → `outputs/kernel/robustness.json`.
 - [ ] **RV-08** report revision (≤ 20 pages).
 - [ ] **RV-09 [O]** gate: numbers equal outputs.
 - [ ] **RV-10 [U]** submission (report 2026-12-09, code 2026-12-10, presentation 2026-12-16).
@@ -508,7 +508,7 @@ The user asked to fix every REVIEW.md issue, commit and push per fix, then re-re
 - [x] **RV-12** DT depth grid {2, 3, 4, 6, 8, 10}.
 - [ ] **RV-13 [H]** live false-positive check with a normal 20-byte HTTP/1.0 request.
 - [x] **RV-14** source block only after k malicious flows; per-5-tuple drop before that.
-- [ ] **RV-15 [H]** timing medians, live per-packet cost, native vs generic.
+- [x] **RV-15 [H]** timing medians/IQR (10 runs) and the Python evaluator cost; live `bpf_stats` cost and native-vs-generic throughput not measured (host-global sysctl / load generator; stated as a limitation).
 - [x] **RV-16** stage-0 per-source token bucket (`rate` map, `--rate-pps`/`--burst`).
 - [x] **RV-20** UI CSRF hardening (415 on non-JSON POSTs, 403 on a foreign Origin).
 - [ ] **RV-17, RV-18, RV-19** perf-event export, TC-egress handshake verification, `bpf_timer` idle sweep: documented as future work (report Discussion, REVIEW.md).
