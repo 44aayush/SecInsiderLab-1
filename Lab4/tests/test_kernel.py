@@ -23,9 +23,10 @@ import kmodel
 import pktbuild
 import replay
 from common import (BPF_OBJ, DEFAULT_BLOCK_AFTER, DEFAULT_BURST, DEFAULT_ESCALATE_S,
-                    ETH_MIN_FRAME, KERNEL_MODEL_PATH, LAB4_DIR, MAX_RATE_PPS, MODE_ALL, MODE_DT,
-                    MODE_XGB, N_FEATURES, N_TEST_VECS, NEGATIVE_LABEL, NS_PER_S, REPLAY_MAX_PAYLOAD,
-                    REPLAY_POOL_PATH, RESULTS_MAP, STAT_NAMES, TEST_VECTORS_PATH)
+                    ETH_MIN_FRAME, FULL_CSV_SHA256, KERNEL_MODEL_PATH, LAB4_DIR, MAX_RATE_PPS,
+                    MODE_ALL, MODE_DT, MODE_XGB, N_FEATURES, N_TEST_VECS, NEGATIVE_LABEL, NS_PER_S,
+                    REPLAY_MAX_PAYLOAD, REPLAY_POOL_PATH, RESULTS_MAP, STAT_NAMES,
+                    TEST_VECTORS_PATH)
 from conftest import FIXTURES
 
 pytestmark = pytest.mark.kernel
@@ -61,6 +62,20 @@ VECTOR_NOTE = ("Feature vectors built from the CLAUDE.md 5.1 formulas are fed to
                "they bypass the flowmeter, so this shows what the model decides, not what the "
                "flowmeter measures. The spoofed-flow sections are the end-to-end path (xdp_ids).")
 needs_model = pytest.mark.skipif(not KERNEL_MODEL_PATH.exists(), reason="kernel model not built")
+
+
+def _is_full_model() -> bool:
+    """Return True if the mounted kernel model was trained on the full Friday CSV, not a fixture."""
+    if not KERNEL_MODEL_PATH.exists():
+        return False
+    meta = json.loads(KERNEL_MODEL_PATH.read_text(encoding="utf-8")).get("meta", {})
+    return meta.get("csv_sha256") == FULL_CSV_SHA256
+
+
+needs_full_model = pytest.mark.skipif(
+    not _is_full_model(),
+    reason="mounted model was not trained on the full CSV (quick mode): its verdicts on the "
+           "spoofed flows are not the deployed model's, so the pipeline is tested without them")
 EXPIRY_SLEEP_S = 0.05
 UDP_PKTS_BELOW, UDP_PAYLOAD = 7, 10
 MID_PAYLOAD, FIN_FLAGS = 100, pktbuild.FIN | pktbuild.ACK
@@ -401,6 +416,7 @@ ETH_HDR_LEN = 14
 TOT_LEN_OFF = ETH_HDR_LEN + 2  # IPv4 tot_len field
 DOFF_OFF = ETH_HDR_LEN + pktbuild.IP_HDR + 12  # TCP data-offset octet
 OVERRUN_DOFF, SHORT_TOT_LEN, BIG_PAYLOAD = 6, pktbuild.IP_HDR, 200
+LONG_TOT_LEN = pktbuild.IP_HDR + pktbuild.TCP_HDR + BIG_PAYLOAD + 100  # 100 B past the frame end
 
 NOT_TRACKED = {
     # The TCP header claims 4 bytes past the end of the frame; padding must not hide that (O13).
@@ -409,6 +425,9 @@ NOT_TRACKED = {
     # tot_len leaves no room for the TCP header although the frame is long (O13).
     "tot_len_short": _patched(pktbuild.tcp(SRC, DST, SPORT, DPORT, pktbuild.ACK, BIG_PAYLOAD),
                               TOT_LEN_OFF, struct.pack("!H", SHORT_TOT_LEN)),
+    # tot_len claims more bytes than the frame holds: a truncated IP packet (O13).
+    "tot_len_long": _patched(pktbuild.tcp(SRC, DST, SPORT, DPORT, pktbuild.ACK, BIG_PAYLOAD),
+                             TOT_LEN_OFF, struct.pack("!H", LONG_TOT_LEN)),
     "arp": pktbuild.arp(),
     "ipv6": pktbuild.ipv6(),
     "icmp": pktbuild.icmp(SRC, DST),
@@ -494,7 +513,7 @@ def test_replay_through_xdp_ids(pin: str) -> None:
 @pytest.mark.skipif(not (REPLAY_POOL_PATH.exists() and KERNEL_MODEL_PATH.exists()),
                     reason="replay pool or kernel model not built")
 def test_replay_evidence(pin: str) -> None:
-    """Replay 100 flows and record how many of each label the kernel called Malicious."""
+    """Replay up to 100 flows and record how many of each label the kernel called Malicious."""
     truth, by_flow = _replay_flows(pin, 100)
     counts: dict[str, dict[str, int]] = {}
     for entry in truth:
@@ -507,7 +526,7 @@ def test_replay_evidence(pin: str) -> None:
     EVIDENCE_DIR.mkdir(parents=True, exist_ok=True)
     text = json.dumps({**counts, "sources_blocked": len(blocked)}, indent=1)
     (EVIDENCE_DIR / "replay_summary.json").write_text(text, encoding="utf-8")
-    assert sum(c["flows"] for c in counts.values()) == 100
+    assert sum(c["flows"] for c in counts.values()) == len(truth)  # a small pool: < 100
 
 
 def _kernel_vector(payloads: list[int], gap_ns: int) -> list[int]:
@@ -637,7 +656,7 @@ def _spoof_sequence(pin: str, model: dict[str, Any], block_after: int) -> list[d
     return sequence
 
 
-@needs_model
+@needs_full_model
 @pytest.mark.parametrize("block_after", [DEFAULT_BLOCK_AFTER, 1])
 def test_spoofed_flows_and_escalation(pin: str, block_after: int) -> None:
     """Real model: spoofed flows from one source block it iff Malicious verdicts >= block_after.

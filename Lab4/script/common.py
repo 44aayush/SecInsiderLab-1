@@ -14,6 +14,8 @@ DEFAULT_CSV = LAB4_DIR / "Friday-WorkingHours-Afternoon-DDos.csv"
 DEFAULT_OUT = LAB4_DIR / "outputs"
 MODELS_DIR = LAB4_DIR / "models"
 KERNEL_MODEL_PATH = MODELS_DIR / "kernel_model.json"
+FULL_CSV_SHA256 = (  # sha256 of the full Friday DDoS CSV (CLAUDE.md 3.2)
+    "646fd1282cf584bd330caf4dab51c689799b223425cf643edde172a1a655793d")
 TEST_VECTORS_PATH = MODELS_DIR / "test_vectors.json"
 BPF_OBJ = LAB4_DIR / "xdp" / "lab4_xdp.bpf.o"
 

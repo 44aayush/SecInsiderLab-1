@@ -264,6 +264,9 @@ static __always_inline int parse_pkt(struct xdp_md *ctx, struct pkt_info *p)
 	/* lengths must agree with the real (unpadded) frame (O13): malformed is not tracked */
 	if ((__s32)bpf_ntohs(ip->tot_len) < hdrs || (__s32)sizeof(*eth) + hdrs > frame_len)
 		return -1;
+	/* tot_len claims more than the frame holds: a truncated IP packet is not tracked (O13) */
+	if ((__s32)sizeof(*eth) + (__s32)bpf_ntohs(ip->tot_len) > frame_len)
+		return -1;
 	/* the NIC pads short frames and CICFlowMeter counted the padding (K1) */
 	wire_len = frame_len < ETH_MIN_FRAME ? ETH_MIN_FRAME : frame_len;
 	payload = wire_len - (__s32)sizeof(*eth) - hdrs; /* >= 0: headers fit the frame */

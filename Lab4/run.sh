@@ -18,7 +18,14 @@ LAB4_GID=$(id -g)
 export LAB4_UID LAB4_GID
 
 CSV=Friday-WorkingHours-Afternoon-DDos.csv
+CSV_MISSING=0
 if [ ! -f "$CSV" ] || head -c 24 "$CSV" | grep -q '^version https://git-lfs'; then
+  CSV_MISSING=1
+fi
+if [ "$CSV_MISSING" = 1 ] && [ "$QUICK" = 1 ]; then
+  # Quick mode trains on the fixture, so the full CSV is not needed.
+  echo "note: $CSV is missing or a git-lfs pointer; --quick uses tests/fixtures/sample_ddos.csv instead" >&2
+elif [ "$CSV_MISSING" = 1 ]; then
   {
     echo "$CSV is missing or a git-lfs pointer."
     echo "Install git-lfs, then run from the repo root: git lfs install && git lfs pull"
