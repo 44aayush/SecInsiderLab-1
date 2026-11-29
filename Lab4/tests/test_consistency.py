@@ -1,11 +1,14 @@
 """xdp/lab4_common.h and script/common.py must agree (CLAUDE.md 5.3)."""
 import re
+import struct
 from pathlib import Path
 
 import common
+import kmodel
 
 HEADER = Path(__file__).resolve().parents[1] / "xdp" / "lab4_common.h"
 STAT_COUNT = 7
+CONFIG_BYTES = 40
 V_NONE_VALUE = 255
 
 
@@ -58,6 +61,24 @@ def test_verdicts_and_stats_match_common() -> None:
     assert enums["N_STATS"] == common.N_STATS == STAT_COUNT
     for name in common.STAT_NAMES:
         assert enums[name] == common.STAT_NAMES.index(name), name
+
+
+def test_config_struct_matches_kmodel() -> None:
+    """struct ids_config is 40 B and kmodel.CONFIG_FMT packs its fields in header order (RV-14)."""
+    text = HEADER.read_text(encoding="utf-8")
+    body = re.search(r"struct ids_config \{(.*?)\};", text, re.S)
+    assert body
+    fields = re.findall(r"(__[us]\d+)\s+(\w+);", body[1])
+    assert [n for _, n in fields] == ["mode", "n_xgb_trees", "xgb_base_margin", "block_ns",
+                                      "escalate_ns", "block_after", "pad"]
+    code = {"__u32": "I", "__s64": "q", "__u64": "Q"}
+    assert "<" + "".join(code[t] for t, _ in fields) == kmodel.CONFIG_FMT
+    assert struct.calcsize(kmodel.CONFIG_FMT) == CONFIG_BYTES
+
+
+def test_block_after_limits() -> None:
+    """The RV-14 defaults are sane: 1 <= default <= max."""
+    assert 1 <= common.DEFAULT_BLOCK_AFTER <= common.MAX_BLOCK_AFTER
 
 
 def test_kernel_features_match_header() -> None:

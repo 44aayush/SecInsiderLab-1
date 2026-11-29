@@ -1,16 +1,16 @@
 # Lab 4: DDoS defense with eBPF/XDP (in-kernel detection and filtering)
 
-Group G8. One XDP program (`xdp/lab4_xdp.bpf.c`) captures packets, computes flow features, classifies each flow with a Decision Tree and/or XGBoost (trees stored in BPF maps) and drops the source of a Malicious flow. User space only trains offline, loads the model, configures the program and displays results. Spec: `Lab-4.pptx`. Design details and decisions: `CLAUDE.md`.
+Group G8. One XDP program (`xdp/lab4_xdp.bpf.c`) captures packets, computes flow features, classifies each flow with a Decision Tree and/or XGBoost (trees stored in BPF maps) and drops Malicious flows and blocks a source after repeated Malicious flows. User space only trains offline, loads the model, configures the program and displays results. Spec: `Lab-4.pptx`. Design details and decisions: `CLAUDE.md`.
 
 ## Architecture
 
 ```
 client (172.28.1.20) --front--> ext0 [IDS container: XDP program xdp_ids]
                                   1 capture   : XDP hook, ingress of ext0 (before the kernel stack)
-                                  2 blocklist : source IPv4 blocked? -> XDP_DROP
+                                  2 blocklist : source IPv4 blocked? -> XDP_DROP; a Malicious 5-tuple in "results" stays dropped for block_ns
                                   3 flowmeter : LRU map "flows" (5-tuple -> counters, sizes, IATs); "results" keeps the last verdicts
                                   4 classify  : DT / XGB tree walk over maps "nodes"/"roots" (integer)
-                                  5 filter    : Malicious -> blocklist[src] = now + block_ns; XDP_DROP
+                                  5 filter    : Malicious -> XDP_DROP of this flow; after --block-after Malicious flows from one source within 10 s: blocklist[src] = now + block_ns
                                PASS -> ip_forward -> int0 (MASQUERADE) --back--> nginx 172.28.2.10 / apache 172.28.2.11
 user space (same container): agent.py / webui.py -> bpftool: load, map batch, attach, dump every 1 s
 browser on the host -> http://172.28.0.2:8080 (mgmt0 only)
@@ -67,9 +67,9 @@ docker compose up -d
 docker compose exec ids python3 script/agent.py --iface ext0 --model ALL --timespan 30
 ```
 
-Flags: `--iface` (default `ext0`), `--model {DT,XGB,ALL}` (default ALL), `--timespan` seconds, `--block-seconds` (default 60), `--model-file`, `--xdp-mode {skb,native}` (default skb), `--replay N` (0..100, default 0; dataset flows replayed through the kernel program), `--out`. Output: one JSON line per classified flow and `outputs/realtime/<time>_<iface>_<model>.jsonl` plus `_summary.json`.
+Flags: `--iface` (default `ext0`), `--model {DT,XGB,ALL}` (default ALL), `--timespan` seconds, `--block-seconds` (default 60), `--block-after` (1..100, default 3), `--model-file`, `--xdp-mode {skb,native}` (default skb), `--replay N` (0..100, default 0; dataset flows replayed through the kernel program), `--out`. Output: one JSON line per classified flow and `outputs/realtime/<time>_<iface>_<model>.jsonl` plus `_summary.json`.
 
-ALL runs both models in the kernel; a flow is Malicious only if DT and XGB agree. A Malicious source is blocked for `--block-seconds`. Only IPv4 TCP/UDP is classified; everything else passes. XDP sees ingress only, so only forward-direction features are used.
+ALL runs both models in the kernel; a flow is Malicious only if DT and XGB agree. A Malicious verdict first drops only its own 5-tuple (for `--block-seconds`, even after a FIN closed the record); the source IPv4 is blocked for `--block-seconds` only after `--block-after` Malicious flows within a 10 s window, so one spoofed flow cannot block a source (`--block-after 1` blocks at the first one). Only IPv4 TCP/UDP is classified; everything else passes. XDP sees ingress only, so only forward-direction features are used.
 
 Evidence tables for the report (shallow-tree baselines, feature ablation, split-seed variance, duplicate share, subgroup recall, operating FPR) are in `outputs/metrics/analysis.md` (and `analysis.json`). Run it after `train.py`; it reads the deployed depths from `models/kernel_model.json`:
 
@@ -88,7 +88,7 @@ The depth rule (smallest depth within 0.0005 validation F1 of the best, `outputs
 
 The kernel C code matches the integer model exactly on 1,024 test vectors; the integer model matches the float model on all 33,463 test rows (100 %). Kernel cost, average ns per packet (`outputs/kernel/timing.json`): untracked packet 11; mid-flow 46 (DT), 44 (XGB), 46 (ALL); classifying packet 225 (DT), 404 (XGB), 394 (ALL). Each value is a single `BPF_PROG_TEST_RUN` average, so single runs vary by up to about 200 ns (the ALL classifying packet measured 346 to 542 ns across earlier runs). `xdp_ids` is 5,664 B translated, 3,263 B JIT.
 
-Live normal traffic, 60 s per model: DT, XGB and ALL each classified 118 flows, 0 Malicious, 0 drops. Filter demo with an always-Malicious stub model (no attack tools): 55 drops, 2 blocks in 30 s.
+Live normal traffic, 60 s per model: DT, XGB and ALL each classified 118 flows, 0 Malicious, 0 drops. Filter demo with an always-Malicious stub model (no attack tools, `--block-after 1`): 55 drops, 2 blocks in 30 s (measured before RV-14, when this was the only behaviour).
 
 ## Task 3: front end
 

@@ -38,12 +38,17 @@ struct tree_node {
 	__s32 leaf;
 };
 
-/* 24 B */
+/* 40 B. block_ns: how long a Malicious 5-tuple (and a blocked source) stays dropped.
+ * escalate_ns / block_after: a source is blocked once block_after Malicious flows were seen
+ * within one escalate_ns window (RV-14; block_after 0 is treated as 1). */
 struct ids_config {
 	__u32 mode;
 	__u32 n_xgb_trees;
 	__s64 xgb_base_margin;
 	__u64 block_ns;
+	__u64 escalate_ns;
+	__u32 block_after;
+	__u32 pad;
 };
 
 /* 16 B; saddr/daddr in network order, ports in host order. */
@@ -70,6 +75,13 @@ struct flow_result {
 	__u64 classified_ns, pkts;
 	__s64 xgb_margin;
 	__u32 dt_verdict, xgb_verdict, verdict, pad;
+};
+
+/* 16 B; Malicious flows seen from one source in the current escalation window (RV-14). */
+struct src_score {
+	__u64 window_start_ns;
+	__u32 count;
+	__u32 pad;
 };
 
 struct test_vec {

@@ -19,8 +19,9 @@ import bpf_ctl
 import kmodel
 import pktbuild
 import replay
-from common import (BPF_OBJ, ETH_MIN_FRAME, KERNEL_MODEL_PATH, LAB4_DIR, MODE_ALL, MODE_DT,
-                    MODE_XGB, N_FEATURES, N_TEST_VECS, REPLAY_POOL_PATH, RESULTS_MAP, STAT_NAMES,
+from common import (BPF_OBJ, DEFAULT_BLOCK_AFTER, DEFAULT_ESCALATE_S, ETH_MIN_FRAME,
+                    KERNEL_MODEL_PATH, LAB4_DIR, MODE_ALL, MODE_DT, MODE_XGB, N_FEATURES,
+                    N_TEST_VECS, NS_PER_S, REPLAY_POOL_PATH, RESULTS_MAP, STAT_NAMES,
                     TEST_VECTORS_PATH)
 from conftest import FIXTURES
 
@@ -30,6 +31,10 @@ PASS, DROP = 2, 1  # XDP_PASS, XDP_DROP
 SRC, SRC2, DST = "10.0.0.2", "10.0.0.3", "10.0.0.1"
 SPORT, DPORT = 40000, 80
 BLOCK_NS = 60 * 10**9
+ESCALATE_NS = DEFAULT_ESCALATE_S * NS_PER_S
+# window restart test: the window must outlast the four bpftool runs of two flows
+WINDOW_NS, WINDOW_SLEEP_S = NS_PER_S // 2, 0.6
+STUB = FIXTURES / "always_malicious.json"
 VECTORS_PATH = TEST_VECTORS_PATH
 EVIDENCE_DIR = LAB4_DIR / "outputs" / "kernel"
 TIMING_REPEAT = 100_000
@@ -60,9 +65,12 @@ def _send(pin: str, frame: bytes, repeat: int = 1) -> int:
     return bpf_ctl.prog_run("xdp_ids", pin, frame, repeat)[0]
 
 
-def _configure(pin: str, model: dict[str, Any], mode: int, block_ns: int = BLOCK_NS) -> None:
-    """Write the model into the maps and set the mode (config is a single batch)."""
-    bpf_ctl.batch(kmodel.batch_lines(model, pin) + [kmodel.config_line(mode, model, block_ns, pin)])
+def _configure(  # pylint: disable=too-many-arguments,too-many-positional-arguments  # config knobs
+        pin: str, model: dict[str, Any], mode: int, block_ns: int = BLOCK_NS,
+        block_after: int = DEFAULT_BLOCK_AFTER, escalate_ns: int = ESCALATE_NS) -> None:
+    """Write the model into the maps and set mode and escalation (config is a single batch)."""
+    bpf_ctl.batch(kmodel.batch_lines(model, pin)
+                  + [kmodel.config_line(mode, model, block_ns, pin, block_after, escalate_ns)])
 
 
 def _stats(pin: str) -> dict[str, int]:
@@ -88,6 +96,17 @@ def _flows(pin: str, src: str | None = None) -> list[dict[str, Any]]:
 def _results(pin: str, src: str | None = None) -> list[dict[str, Any]]:
     """Return the decoded values of the results map (last verdicts, kept after FIN/RST)."""
     return _map_values(RESULTS_MAP, pin, src)
+
+
+def _scores(pin: str) -> list[int]:
+    """Return the escalation counts of all sources that have a score entry."""
+    return [e["formatted"]["value"]["count"] for e in bpf_ctl.dump("src_score", pin)]
+
+
+def _mal_flow(pin: str, sport: int, src: str = SRC) -> int:
+    """Send SYN then FIN/ACK of one flow (own sport); return the action of the classifying FIN."""
+    _send(pin, pktbuild.tcp(src, DST, sport, DPORT, pktbuild.SYN))
+    return _send(pin, pktbuild.tcp(src, DST, sport, DPORT, FIN_FLAGS))
 
 
 def _blocked(pin: str) -> list[int]:
@@ -142,8 +161,8 @@ def test_classify_trigger(pin: str) -> None:
 
 
 def test_filter_blocks_after_malicious(pin: str) -> None:
-    """A Malicious verdict drops the classifying packet and blocks the source only."""
-    _configure(pin, kmodel.load(FIXTURES / "always_malicious.json"), MODE_DT)
+    """With block_after 1 a Malicious verdict drops the classifying packet and blocks the source."""
+    _configure(pin, kmodel.load(STUB), MODE_DT, block_after=1)
     assert _fin_flow(pin)[-1] == DROP
     assert _blocked(pin) == [_ip_key(SRC)]
     assert _send(pin, pktbuild.tcp(SRC, DST, SPORT, DPORT, pktbuild.ACK)) == DROP
@@ -154,11 +173,61 @@ def test_filter_blocks_after_malicious(pin: str) -> None:
 
 def test_block_expiry(pin: str) -> None:
     """After the block time the source passes again and its entry is removed."""
-    _configure(pin, kmodel.load(FIXTURES / "always_malicious.json"), MODE_DT, NS_PER_MS)
+    _configure(pin, kmodel.load(STUB), MODE_DT, NS_PER_MS, block_after=1)
     assert _fin_flow(pin)[-1] == DROP
     time.sleep(EXPIRY_SLEEP_S)
+    # Both the source block and the per-flow drop of the same 5-tuple have run out.
     assert _send(pin, pktbuild.tcp(SRC, DST, SPORT, DPORT, pktbuild.ACK)) == PASS
     assert not _blocked(pin)
+
+
+def test_one_malicious_flow_drops_flow_not_source(pin: str) -> None:
+    """block_after 3: one Malicious flow stays dropped, its source is not blocked (RV-14)."""
+    _configure(pin, kmodel.load(STUB), MODE_DT)
+    assert _fin_flow(pin)[-1] == DROP  # the FIN classifies and closes the flows record
+    assert not _flows(pin)
+    # Same 5-tuple after the FIN: dropped by the per-flow check although flows[key] is gone.
+    assert _send(pin, pktbuild.tcp(SRC, DST, SPORT, DPORT, pktbuild.ACK)) == DROP
+    # A new 5-tuple of the same source passes until it is classified itself.
+    assert _send(pin, pktbuild.tcp(SRC, DST, SPORT + 1, DPORT, pktbuild.ACK)) == PASS
+    assert not _blocked(pin)
+    assert _scores(pin) == [1]
+    stats = _stats(pin)
+    assert (stats["ST_DROP"], stats["ST_BLOCKS_ADDED"], stats["ST_FLOWS_MALICIOUS"]) == (2, 0, 1)
+
+
+def test_escalation_blocks_after_k(pin: str) -> None:
+    """Three Malicious flows from one source block it; a fourth 5-tuple is then dropped."""
+    _configure(pin, kmodel.load(STUB), MODE_DT, block_after=3)
+    for i in range(2):
+        assert _mal_flow(pin, SPORT + i) == DROP
+        assert not _blocked(pin) and _scores(pin) == [i + 1]
+    assert _mal_flow(pin, SPORT + 2) == DROP
+    assert _blocked(pin) == [_ip_key(SRC)]
+    assert not _scores(pin)  # the score is reset once the block is recorded
+    assert _send(pin, pktbuild.tcp(SRC, DST, SPORT + 3, DPORT, pktbuild.ACK)) == DROP
+    assert _stats(pin)["ST_BLOCKS_ADDED"] == 1
+
+
+def test_escalation_window_resets(pin: str) -> None:
+    """Flows spaced wider than the window never add up to a block (count restarts at 1)."""
+    _configure(pin, kmodel.load(STUB), MODE_DT, block_after=3, escalate_ns=WINDOW_NS)
+    assert [_mal_flow(pin, SPORT), _mal_flow(pin, SPORT + 1)] == [DROP, DROP]
+    assert _scores(pin) == [2]  # both flows fell into one window
+    time.sleep(WINDOW_SLEEP_S)
+    assert _mal_flow(pin, SPORT + 2) == DROP
+    assert not _blocked(pin)
+    assert _scores(pin) == [1]
+    assert _stats(pin)["ST_BLOCKS_ADDED"] == 0
+
+
+def test_block_after_one_is_immediate(pin: str) -> None:
+    """block_after 1 reproduces the old behaviour: the first Malicious flow blocks the source."""
+    _configure(pin, kmodel.load(STUB), MODE_DT, block_after=1)
+    assert _mal_flow(pin, SPORT) == DROP
+    assert _blocked(pin) == [_ip_key(SRC)]
+    assert not _scores(pin)
+    assert _send(pin, pktbuild.tcp(SRC, DST, SPORT + 1, DPORT, pktbuild.ACK)) == DROP
 
 
 def test_mode_all_requires_both(pin: str) -> None:
@@ -168,7 +237,7 @@ def test_mode_all_requires_both(pin: str) -> None:
     (res,) = _results(pin)
     assert (res["dt_verdict"], res["xgb_verdict"], res["verdict"]) == (1, 0, 0)
     assert not _blocked(pin)
-    _configure(pin, SPLIT, MODE_DT)
+    _configure(pin, SPLIT, MODE_DT, block_after=1)
     assert _fin_flow(pin, SRC2)[-1] == DROP
     assert _blocked(pin) == [_ip_key(SRC2)]
 
@@ -271,7 +340,7 @@ NOT_TRACKED = {
 @pytest.mark.parametrize("frame", NOT_TRACKED.values(), ids=NOT_TRACKED.keys())
 def test_not_tracked_pass(pin: str, frame: bytes) -> None:
     """Unsupported or malformed frames pass, create no flow and are counted."""
-    _configure(pin, kmodel.load(FIXTURES / "always_malicious.json"), MODE_ALL)
+    _configure(pin, kmodel.load(STUB), MODE_ALL)
     assert _send(pin, frame) == PASS
     assert not _flows(pin)
     assert _stats(pin)["ST_NOT_TRACKED"] == 1
@@ -316,6 +385,8 @@ def test_replay_through_xdp_ids(pin: str) -> None:
     assert all(ip.startswith("10.99.") and v["classified_ns"] > 0 for ip, v in by_src.items())
     blocked = [socket.inet_ntoa(k.to_bytes(4, "little")) for k in _blocked(pin)]
     assert all(ip.startswith("10.99.") for ip in blocked)
+    # Every replayed flow has its own source, so none reaches block_after (RV-14).
+    assert not blocked and _stats(pin)["ST_BLOCKS_ADDED"] == 0
 
 
 @pytest.mark.skipif(not (REPLAY_POOL_PATH.exists() and KERNEL_MODEL_PATH.exists()),
@@ -374,7 +445,7 @@ def test_record_evidence(pin: str) -> None:
         text = json.dumps(bpf_ctl.dump(name, pin), indent=1)
         (EVIDENCE_DIR / f"{file_name}.json").write_text(text, encoding="utf-8")
     # Malicious results fixture for flowview tests: SRC2 is classified by the always-Malicious stub.
-    _configure(pin, kmodel.load(FIXTURES / "always_malicious.json"), MODE_ALL)
+    _configure(pin, kmodel.load(STUB), MODE_ALL, block_after=1)
     _fin_flow(pin, SRC2)
     text = json.dumps(bpf_ctl.dump(RESULTS_MAP, pin), indent=1)
     (EVIDENCE_DIR / "results_dump_malicious.json").write_text(text, encoding="utf-8")

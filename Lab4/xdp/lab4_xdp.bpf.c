@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0
 /* Lab 4: in-kernel DDoS detection and filtering (CLAUDE.md 4.1, 5.1-5.3).
- * Program xdp_ids: parse, per-flow counters, DT/XGB tree walk, source blocklist.
+ * Program xdp_ids: parse, per-flow counters, DT/XGB tree walk, per-flow drop, source blocklist.
  * Program classify_test: runs the same classifier on test_vecs[] for parity tests.
  * Fail-open: every internal error returns XDP_PASS. */
 #include <linux/bpf.h>
@@ -61,6 +61,13 @@ struct {
 	__type(key, __u32);
 	__type(value, __u64);
 } blocklist SEC(".maps");
+
+struct {
+	__uint(type, BPF_MAP_TYPE_LRU_HASH);
+	__uint(max_entries, MAX_BLOCKED);
+	__type(key, __u32);
+	__type(value, struct src_score);
+} src_score SEC(".maps");
 
 struct {
 	__uint(type, BPF_MAP_TYPE_PERCPU_ARRAY);
@@ -317,6 +324,49 @@ static __always_inline void record_result(const struct flow_key *key, const stru
 	bpf_map_update_elem(&results, key, &r, BPF_ANY);
 }
 
+/* Purpose: per-flow drop (RV-14). Inputs: config, flow key, time. Return: 1 if the 5-tuple has a
+ * Malicious verdict younger than block_ns, so it stays dropped after FIN/RST closed its record. */
+static __always_inline int flow_dropped(const struct ids_config *cfg, const struct flow_key *key,
+					__u64 now)
+{
+	struct flow_result *r = bpf_map_lookup_elem(&results, key);
+
+	return r && r->verdict == V_MALICIOUS && now - r->classified_ns < cfg->block_ns;
+}
+
+/* Purpose: count one Malicious flow against its source and block the source once block_after
+ * flows were seen within one escalate_ns window (RV-14).
+ * Security rationale: a Malicious verdict first drops only its own 5-tuple, so a single spoofed
+ * flow can no longer get an arbitrary source address blocked. An attacker who spoofs
+ * block_after flows inside the window still can; verifying the handshake is future work (RV-18).
+ * block_after 1 blocks at the first Malicious flow (the pre-RV-14 behaviour); 0 counts as 1.
+ * Inputs: config, source address, time. Failed map updates are ignored (fail open). */
+static __always_inline void escalate(const struct ids_config *cfg, __u32 saddr, __u64 now)
+{
+	struct src_score *sc = bpf_map_lookup_elem(&src_score, &saddr);
+	__u32 need = cfg->block_after ? cfg->block_after : 1;
+	__u32 count = 1;
+
+	if (sc && now - sc->window_start_ns < cfg->escalate_ns)
+		count = sc->count + 1;
+	if (count >= need) {
+		__u64 until = now + cfg->block_ns;
+
+		bpf_map_update_elem(&blocklist, &saddr, &until, BPF_ANY);
+		stat_inc(ST_BLOCKS_ADDED);
+		if (sc) /* the block is recorded; the next window starts from zero */
+			bpf_map_delete_elem(&src_score, &saddr);
+		return;
+	}
+	if (sc && count > 1) { /* same window: keep window_start_ns, bump the counter */
+		sc->count = count;
+	} else { /* no score yet or window over: start a new window */
+		struct src_score fresh = { .window_start_ns = now, .count = 1 };
+
+		bpf_map_update_elem(&src_score, &saddr, &fresh, BPF_ANY);
+	}
+}
+
 /* Purpose: the real-time cycle. Return: XDP_PASS or XDP_DROP. */
 SEC("xdp")
 int xdp_ids(struct xdp_md *ctx)
@@ -345,6 +395,16 @@ int xdp_ids(struct xdp_md *ctx)
 		bpf_map_delete_elem(&blocklist, &p.key.saddr);
 	}
 
+	cfg = bpf_map_lookup_elem(&config, &zero);
+	if (!cfg) { /* no config: behave as mode OFF, fail open */
+		stat_inc(ST_PASS);
+		return XDP_PASS;
+	}
+	if (flow_dropped(cfg, &p.key, now)) {
+		stat_inc(ST_DROP);
+		return XDP_DROP;
+	}
+
 	st = bpf_map_lookup_elem(&flows, &p.key);
 	if (!st) {
 		struct flow_state init = {
@@ -362,8 +422,7 @@ int xdp_ids(struct xdp_md *ctx)
 	}
 	flow_update(st, &p, now);
 
-	cfg = bpf_map_lookup_elem(&config, &zero);
-	if (!cfg || cfg->mode == MODE_OFF ||
+	if (cfg->mode == MODE_OFF ||
 	    !((p.tcp_flags & (TCP_FIN | TCP_RST)) ||
 	      (st->pkts >= CLASSIFY_MIN_PKTS && (st->pkts & (st->pkts - 1)) == 0))) {
 		stat_inc(ST_PASS);
@@ -383,12 +442,9 @@ int xdp_ids(struct xdp_md *ctx)
 		bpf_map_delete_elem(&flows, &p.key);
 
 	if (verdict == V_MALICIOUS) {
-		__u64 until = now + cfg->block_ns;
-
-		bpf_map_update_elem(&blocklist, &p.key.saddr, &until, BPF_ANY);
-		stat_inc(ST_BLOCKS_ADDED);
 		stat_inc(ST_FLOWS_MALICIOUS);
 		stat_inc(ST_DROP);
+		escalate(cfg, p.key.saddr, now);
 		return XDP_DROP;
 	}
 	stat_inc(ST_PASS);

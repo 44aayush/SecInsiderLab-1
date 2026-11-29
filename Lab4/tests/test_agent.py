@@ -11,6 +11,7 @@ import pytest
 
 import agent
 import flowview
+from common import DEFAULT_BLOCK_AFTER, MAX_BLOCK_AFTER
 from conftest import FIXTURES
 
 IFACE = "veth0"
@@ -145,6 +146,7 @@ def test_cli_model_case_insensitive() -> None:
 
 @pytest.mark.parametrize("flag,value", [("--timespan", "0"), ("--timespan", "3601"),
                                         ("--block-seconds", "0"), ("--block-seconds", "3601"),
+                                        ("--block-after", "0"), ("--block-after", "101"),
                                         ("--model", "RF"), ("--replay", "-1"), ("--replay", "101"),
                                         ("--replay", "x")])
 def test_cli_bounds(flag: str, value: str) -> None:
@@ -152,6 +154,51 @@ def test_cli_bounds(flag: str, value: str) -> None:
     with pytest.raises(SystemExit) as exc:
         agent.parse_args([flag, value])
     assert exc.value.code == 2
+
+
+def test_cli_block_after_default_and_bounds() -> None:
+    """--block-after defaults to 3 and accepts 1 and 100."""
+    assert agent.parse_args([]).block_after == DEFAULT_BLOCK_AFTER == 3
+    assert agent.parse_args(["--block-after", "1"]).block_after == 1
+    assert agent.parse_args(["--block-after", "100"]).block_after == MAX_BLOCK_AFTER
+
+
+def test_session_passes_block_after_to_config_line(env: FakeCtl,
+                                                   monkeypatch: pytest.MonkeyPatch) -> None:
+    """Session.start hands block_after (default and explicit) to kmodel.config_line."""
+    seen: list[tuple[Any, ...]] = []
+    monkeypatch.setattr(agent.kmodel, "config_line", lambda *a: seen.append(a) or "line")
+    for value in (None, 7):
+        extra = {} if value is None else {"block_after": value}
+        with agent.Session(IFACE, "dt", FIXTURES / "always_malicious.json", **extra):
+            pass
+    assert [a[4] for a in seen] == [DEFAULT_BLOCK_AFTER, 7]
+    assert env.calls.count("batch") == 4
+
+
+def test_main_passes_block_after_to_session(monkeypatch: pytest.MonkeyPatch,
+                                            tmp_path: Path) -> None:
+    """main builds the Session with the --block-after value as its last argument."""
+    built: list[tuple[Any, ...]] = []
+
+    class Recording(FakeSession):
+        """FakeSession that records its constructor arguments."""
+
+        def __init__(self, *args: Any) -> None:
+            """Record the arguments.
+
+            Args:
+                *args: Session arguments.
+            """
+            super().__init__(*args)
+            built.append(args)
+
+    monkeypatch.setattr(agent, "Session", Recording)
+    monkeypatch.setattr(agent, "POLL_INTERVAL_S", 0.01)
+    monkeypatch.setattr(agent, "setup_logging", lambda _out: None)
+    assert agent.main(["--timespan", "1", "--out", str(tmp_path), "--iface", IFACE,
+                       "--block-after", "5"]) == 0
+    assert built[0][-1] == 5
 
 
 def _row(result: str = "Normal", sport: int = 1) -> flowview.FlowRow:

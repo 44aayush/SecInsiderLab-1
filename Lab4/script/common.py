@@ -82,6 +82,10 @@ DEFAULT_IFACE = "ext0"
 DEFAULT_TIMESPAN_S = 30
 MAX_TIMESPAN_S = 3600
 DEFAULT_BLOCK_S = 60
+DEFAULT_BLOCK_AFTER = 3  # Malicious flows from one source within the window before it is blocked
+MAX_BLOCK_AFTER = 100
+DEFAULT_ESCALATE_S = 10  # escalation window (RV-14)
+NS_PER_S = 10**9
 POLL_INTERVAL_S = 1.0
 TIMESTAMP_FMT = "%d-%m-%Y %I:%M:%S %p"
 

@@ -135,16 +135,16 @@ docker compose exec ids python3 script/agent.py --iface ext0 --model XGB --times
 docker compose exec ids python3 script/agent.py --iface ext0 --model ALL --timespan 30    # SS_T2_3
 ```
 
-Optional: `--block-seconds N` (default 60), `--xdp-mode {skb,native}` (default skb). Results are written to `outputs/realtime/`.
+Optional: `--block-seconds N` (default 60), `--block-after N` (Malicious flows from one source within 10 s before the source is blocked; 1..100, default 3), `--xdp-mode {skb,native}` (default skb). Results are written to `outputs/realtime/`.
 
 Filter demo (no attack tools): an always-Malicious stub model makes the filter fire on the client's normal traffic.
 
 ```bash
 docker compose exec ids python3 script/agent.py --iface ext0 --model DT \
-  --model-file tests/fixtures/always_malicious.json --timespan 30 --block-seconds 20      # filter demo; evidence screenshot is SS_T2_5 (client log, below)
+  --model-file tests/fixtures/always_malicious.json --timespan 30 --block-seconds 20 --block-after 1      # filter demo (--block-after 1 = first Malicious flow blocks the client, as before RV-14); evidence screenshot is SS_T2_5 (client log, below)
 ```
 
-Expect: drops greater than 0 and 2 blocks in the summary (the source is re-blocked after the 20 s expiry). Optionally, in a second terminal while it runs, watch the client fail and recover (**SS_T2_5**):
+Expect: drops greater than 0 and 2 blocks in the summary (the source is re-blocked after the 20 s expiry). With the default `--block-after 3` the client would be blocked after its third Malicious request within 10 s instead; its earlier flows are dropped one by one. Optionally, in a second terminal while it runs, watch the client fail and recover (**SS_T2_5**):
 
 ```bash
 docker compose logs -f client
@@ -177,10 +177,10 @@ Use two terminals in `Lab4/` with the stack up. Terminal B only works while A ru
 **Terminal A (keep running):**
 
 ```bash
-docker compose exec ids python3 script/agent.py --iface ext0 --model ALL --timespan 120 --replay 60
+docker compose exec ids python3 script/agent.py --iface ext0 --model ALL --timespan 120 --replay 60 --block-after 1
 ```
 
-Malicious lines appear with `DT: Malicious · XGB: Malicious` from 10.99.x.y sources. Alternative: the UI with Replay 60 and timespan 120.
+`--block-after 1` is used here so that every Malicious replay source is also put on the blocklist (SS_K_5); with the default 3 each replayed flow only drops itself and the blocklist stays empty. Malicious lines appear with `DT: Malicious · XGB: Malicious` from 10.99.x.y sources. Alternative: the UI with Replay 60 and timespan 120.
 
 **Terminal B (while A runs), one screenshot each:**
 
@@ -194,21 +194,21 @@ Expect under `xdp:` the line `ext0(3) generic id 611` (the id differs per run).
 # SS_K_2: the verified, JIT-compiled kernel program
 docker compose exec ids bpftool prog show name xdp_ids
 ```
-Expect `611: xdp  name xdp_ids … xlated 5664B  jited 3263B`.
+Expect `611: xdp  name xdp_ids … xlated 6080B  jited 3507B` (sizes after RV-14; they change with every program change).
 
 ```bash
 # SS_K_3: the model and config live in kernel maps (one command, paste in Terminal B while A runs)
 docker compose exec ids sh -c 'P=/sys/fs/bpf/lab4/ext0; echo "== maps =="; ls $P/maps; echo "== programs =="; ls $P/progs; echo "== config (mode 3 = ALL) =="; bpftool map lookup pinned $P/maps/config key 0 0 0 0; echo "== first node of the decision tree =="; bpftool map lookup pinned $P/maps/nodes key 0 0 0 0'
 ```
 - `maps` / `progs`: the model and the blocklist live in pinned kernel maps, next to the program.
-- Config: `mode: 3` = ALL, `n_xgb_trees: 20`, `block_ns: 60000000000` = 60 s block time.
+- Config: `mode: 3` = ALL, `n_xgb_trees: 20`, `block_ns: 60000000000` = 60 s block time, `escalate_ns: 10000000000` = 10 s window, `block_after: 1` (3 by default; 1 in this walk-through).
 - Node 0 is the DT root: `feature 2` = Fwd Packet Length Max, its threshold, and the left/right child indices (`threshold 21, left 1, right 46` in the real run).
 
 ```bash
 # SS_K_4: counters kept inside the XDP program
 docker compose exec ids python3 -c "import sys; sys.path.insert(0, 'script'); import bpf_ctl, flowview; print(flowview.parse_stats(bpf_ctl.dump('stats', '/sys/fs/bpf/lab4/ext0')))"
 ```
-Real run: `ST_PKTS 1202, ST_PASS 1172, ST_DROP 33, ST_FLOWS_CLASSIFIED 208, ST_FLOWS_MALICIOUS 30, ST_BLOCKS_ADDED 30, ST_NOT_TRACKED 3`. Expect `ST_FLOWS_MALICIOUS`, `ST_BLOCKS_ADDED` and `ST_DROP` all greater than 0. `ST_DROP` is at least `ST_BLOCKS_ADDED` because later packets of a blocked source are dropped too.
+Real run (before RV-14, where one Malicious flow blocked its source; with the default `--block-after 3` replayed flows each use their own source, so `ST_BLOCKS_ADDED` stays 0 and `ST_DROP` counts the per-flow drops): `ST_PKTS 1202, ST_PASS 1172, ST_DROP 33, ST_FLOWS_CLASSIFIED 208, ST_FLOWS_MALICIOUS 30, ST_BLOCKS_ADDED 30, ST_NOT_TRACKED 3`. Expect `ST_FLOWS_MALICIOUS`, `ST_BLOCKS_ADDED` and `ST_DROP` all greater than 0. `ST_DROP` is at least `ST_BLOCKS_ADDED` because later packets of a blocked source are dropped too.
 
 ```bash
 # SS_K_5: the kernel blocklist

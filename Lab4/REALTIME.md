@@ -155,9 +155,11 @@ The model comes from `models/kernel_model.json` (format 1: 10 feature names, `sc
 ## 5. The filter
 
 - **Blocklist:** `blocklist` is an LRU_HASH (`MAX_BLOCKED = 65536`), key = source IPv4 (`u32`, network-order bytes), value = `u64 expiry_ns`.
-- **Check order in `xdp_ids`:** parse -> `ST_PKTS++` -> `now` -> **blocklist lookup** -> flow update -> classify. If the source is blocked and `expiry > now`: `ST_DROP++` and `XDP_DROP` immediately, with no flow update. If the entry has expired it is deleted on this packet and processing continues normally.
-- **On a Malicious verdict:** `blocklist[saddr] = now + config.block_ns` (`BPF_ANY`), `ST_BLOCKS_ADDED++`, `ST_FLOWS_MALICIOUS++`, `ST_DROP++`, and **the classifying packet itself is dropped**. The block key is the source **address**, not the flow: all later TCP/UDP packets from that IP are dropped until expiry.
-- **Block time:** `--block-seconds` (default 60, range 1..3600), stored as `block_ns` in `config`.
+- **Check order in `xdp_ids`:** parse -> `ST_PKTS++` -> `now` -> **blocklist lookup** -> `config` lookup (missing: pass, as mode OFF) -> **per-flow drop** -> flow update -> classify. If the source is blocked and `expiry > now`: `ST_DROP++` and `XDP_DROP` immediately, with no flow update. If the entry has expired it is deleted on this packet and processing continues normally.
+- **Per-flow drop (RV-14):** if `results[key]` holds a Malicious verdict younger than `block_ns`, the packet is dropped (`ST_DROP++`) before the flowmeter. The 5-tuple therefore stays dropped after FIN/RST deleted its `flows` record.
+- **On a Malicious verdict:** `ST_FLOWS_MALICIOUS++`, `ST_DROP++`, **the classifying packet itself is dropped**, and the source is scored by `escalate`: the `src_score` LRU map (`u32` saddr -> `{window_start_ns, count}`) counts Malicious flows per source. A missing score or one older than `escalate_ns` (fixed 10 s, `DEFAULT_ESCALATE_S`) restarts at 1, otherwise `count++`. At `count >= max(block_after, 1)`: `blocklist[saddr] = now + config.block_ns` (`BPF_ANY`), `ST_BLOCKS_ADDED++` and the score is deleted. The block key is the source **address**: all later TCP/UDP packets from that IP are dropped until expiry.
+- **Why (REVIEW S1):** one Malicious verdict used to block the whole source, so a single spoofed packet or flow could cut off any address. Now one flow only costs its own 5-tuple; `--block-after` spoofed Malicious flows inside the window still block the source (residual risk; handshake verification is future work, RV-18). `--block-after 1` restores the immediate source block.
+- **Block time:** `--block-seconds` (default 60, range 1..3600), stored as `block_ns` in `config`. **Escalation:** `--block-after` (default 3, range 1..100) is stored as `block_after`.
 - **Counters** (`stats` PERCPU_ARRAY of `N_STATS = 7` u64; user space sums the CPUs): `ST_PKTS` (tracked packets), `ST_PASS`, `ST_DROP`, `ST_FLOWS_CLASSIFIED`, `ST_FLOWS_MALICIOUS`, `ST_BLOCKS_ADDED`, `ST_NOT_TRACKED`. Every packet of a tracked flow ends in exactly one of `ST_PASS` or `ST_DROP`; not-tracked packets add to `ST_NOT_TRACKED` and `ST_PASS` but not to `ST_PKTS`.
 - **Not covered by the filter:** not-tracked packets (ICMP, ARP, IPv6, fragments, VLAN, malformed) are never dropped, even from a blocked source, because the blocklist lookup happens after `parse_pkt`.
 
@@ -174,7 +176,7 @@ User space never classifies or filters. It uses **bpftool only** (every call is 
 3. `bpf_ctl.unpin(pin)`: remove stale pins (`pin = /sys/fs/bpf/lab4/<iface>`; refuses any path outside `/sys/fs/bpf/`).
 4. `bpf_ctl.load`: `bpftool prog loadall <obj> <pin>/progs type xdp pinmaps <pin>/maps`.
 5. `bpf_ctl.batch(kmodel.batch_lines(...))`: one `bpftool batch file` with a line per node and per root, e.g. `map update pinned <pin>/maps/nodes key hex <u32 LE> value hex <24 B>`. Node bytes are `struct.pack("<qiIIi", threshold, feature, left, right, leaf)`; roots are `"<I"`.
-6. `bpf_ctl.batch([config_line(...)])`: `config[0]` = `struct.pack("<IIqQ", mode, n_xgb_trees, xgb_base_margin, block_ns)` with `block_ns = block_s * 10**9`.
+6. `bpf_ctl.batch([config_line(...)])`: `config[0]` = `struct.pack("<IIqQQII", mode, n_xgb_trees, xgb_base_margin, block_ns, escalate_ns, block_after, 0)` (40 B) with `block_ns = block_s * 10**9` and `escalate_ns = DEFAULT_ESCALATE_S * 10**9`.
 7. `bpf_ctl.detach(iface)` (`bpftool net detach xdpgeneric dev <iface>` and `... xdpdrv dev <iface>`, each error ignored separately): removes any stale program of either mode.
 8. `bpf_ctl.attach(iface, pin, mode)`: **attach is always last**, so the program never runs with an empty model (and an all-zero config means Flowmeter only, no classification, no drops).
 
@@ -204,7 +206,7 @@ If any step raises, `stop()` runs. `stop()` order: detach, unpin, attachment che
 CLI (inside the container):
 ```bash
 docker compose exec ids python3 script/agent.py --iface ext0 --model ALL --timespan 30
-# options: --model DT|XGB|ALL  --block-seconds 60  --model-file models/kernel_model.json
+# options: --model DT|XGB|ALL  --block-seconds 60  --block-after 3  --model-file models/kernel_model.json
 #          --xdp-mode skb|native  --out outputs/realtime  --replay 0..100 (default 0)
 ```
 
@@ -270,7 +272,7 @@ Together with the offline check on all 33,463 test rows, this chain gives: float
 The other kernel tests send frames built by `script/pktbuild.py` (stdlib; checksums stay 0 because XDP ignores them) with `bpf_ctl.prog_run("xdp_ids", pin, frame, repeat)` and read the maps afterwards:
 
 - `pktbuild.tcp(src, dst, sport, dport, flags, payload=0, ihl=5, doff=5, frag=0)`, `udp(...)`, `icmp`, `arp`, `ipv6`, `vlan(inner_ip)`, `truncated(frame, size)`; flags `SYN 0x02`, `FIN 0x01`, `PSH 0x08`, `ACK 0x10`, `RST 0x04`, `MF 0x2000`.
-- Covered: flowmeter counters of a SYN/PSH/ACK/FIN flow, trigger at the 8th UDP packet and not before (7 packets leave `classified_ns == 0`), Malicious -> drop of the classifying packet + block of that source only (second source passes), block expiry, ALL needing both models (a `SPLIT` model with DT Malicious and XGB negative passes), mode off, and the not-tracked set (`arp`, `ipv6`, `icmp`, `fragment`, `short`, `ihl4`, `doff4`, `vlan`: pass, no flow created, `ST_NOT_TRACKED == 1`).
+- Covered: flowmeter counters of a SYN/PSH/ACK/FIN flow, trigger at the 8th UDP packet and not before (7 packets leave `classified_ns == 0`), Malicious -> drop of the classifying packet and of its 5-tuple (also after the FIN) without blocking the source at `block_after 3`, escalation (the third Malicious flow blocks the source, a fourth 5-tuple is dropped, `ST_BLOCKS_ADDED == 1`), a restarted window (flows spaced wider than the window never block), `block_after 1` as the immediate block of the old behaviour (second source passes), block expiry, ALL needing both models (a `SPLIT` model with DT Malicious and XGB negative passes), mode off, and the not-tracked set (`arp`, `ipv6`, `icmp`, `fragment`, `short`, `ihl4`, `doff4`, `vlan`: pass, no flow created, `ST_NOT_TRACKED == 1`).
 - The Malicious path is proven **without attack tools** by `tests/fixtures/always_malicious.json` (DT = one leaf with value 1; XGB = one tree, leaf `+2**16`, base margin 0), on normal traffic.
 
 ### 7.4 Dataset replay into the live program (`--replay N`, UI "Replay dataset flows")
@@ -282,7 +284,7 @@ So that the UI shows a mix of Normal and Malicious rows without any attack tool,
 - **Timing:** each sampled flow gets a random due time, uniform in [0, 0.8 x timespan) (`replay.Schedule`), and is injected on the first poll tick after it is due, so replayed rows interleave randomly with live rows instead of all appearing at start. The ground truth grows as flows are injected (UI `replay` key) and `<stamp>_replay.json` is written when the capture ends.
 - **Packets:** each flow gets its own random source in 10.99.0.0/16 and a random source port, destination 172.28.2.10:80. All packets are TCP ACK (PSH|ACK when they carry payload); the last one carries FIN|ACK, which triggers the classification.
 - **Ground truth:** `outputs/realtime/<stamp>_<iface>_<model>_replay.json` (CLI) and the `replay` key of `GET /api/flows` (UI) list `src_ip`, `sport`, dataset `label` and the XDP action of every packet. Join them with the table on (src_ip, src_port) to compare verdict and label.
-- **Blocks** hit only 10.99.x.y sources, never the client or the servers.
+- **Blocks** hit only 10.99.x.y sources, never the client or the servers. Each replayed flow has its own random source, so with the default `--block-after 3` replayed Malicious flows are dropped per flow and (almost) no source is blocked.
 - **Limits:** inter-arrival times are **not** reproduced (the packets are microseconds apart), so the four IAT features differ from the dataset; they carry under 0.5 % of the model importance (CLAUDE.md 3.4). A flow with more than 8 packets is also classified at its 8th packet (section 4.1). No attack tool is used.
 
 Kernel test evidence: `test_replay_through_xdp_ids` (4 flows) and `test_replay_evidence` (100 flows, `outputs/kernel/replay_summary.json`).
@@ -370,10 +372,10 @@ docker compose down
 - **Ingress only:** no Bwd or bidirectional features; the model cannot use them.
 - **Partial flows:** fewer than 8 packets and no FIN/RST means never classified.
 - **Port reuse:** a repeated 5-tuple continues the old entry (counters, IATs and `pkts` keep growing); there is no flow timeout.
-- **Per-source blocking:** one Malicious flow blocks every TCP/UDP packet from that IP (a NAT'd network behind one address is blocked together). Not-tracked protocols still pass.
+- **Per-source blocking:** `--block-after` Malicious flows within 10 s block every TCP/UDP packet from that IP (a NAT'd network behind one address is blocked together). A single Malicious flow only drops its own 5-tuple. An attacker who spoofs `block_after` flows inside the window can still block a source (RV-18: handshake verification is future work). Not-tracked protocols still pass.
 - **Re-classification:** `verdict` is overwritten at each trigger; the UI shows the latest.
 - **Counters are not atomic across CPUs** (the flow state is updated without locks); small races are accepted at demo rates. `stats` is per-CPU and exact once summed.
-- **Dumping cost:** the agent dumps the whole `results` map once per second; the maps hold up to 65,536 flows and 65,536 blocked sources (LRU eviction, no expiry sweep).
+- **Dumping cost:** the agent dumps the whole `results` map once per second; the maps hold up to 65,536 flows and 65,536 blocked sources (and as many escalation scores) (LRU eviction, no expiry sweep).
 - **float32:** sklearn and XGBoost compare float32 inputs; IAT values above 2^24 us could flip a split in rare cases (the parity step measures this).
 - **Domain shift:** the models learned the 2017 testbed. The live demo (Docker-local HTTP, sub-millisecond IATs, tiny busybox GETs) produced no Malicious verdicts; if normal flows ever do, the client gets blocked: stop and report, do not tune thresholds ad hoc.
 - **Generic XDP** is slower than native and runs after skb allocation; `--xdp-mode native` exists but is not used or verified here.
