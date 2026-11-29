@@ -499,7 +499,7 @@ The user asked to fix every REVIEW.md issue, commit and push per fix, then re-re
 - [ ] **RV-03 [U]** install verification log on the authors' VM (needs sudo and the installed xdp-tools).
 - [x] **RV-04** README timings from `outputs/kernel/timing.json`; stale `report/t.txt` and `report/thesis.pdf` removed.
 - [x] **RV-05** detach in both XDP modes; attachment check in `Session.stop`; docker test for native mode.
-- [ ] **RV-06** `script/analysis.py` → `outputs/metrics/analysis.{json,md}`.
+- [x] **RV-06** `script/analysis.py` → `outputs/metrics/analysis.{json,md}`.
 - [ ] **RV-07** kernel robustness tests → `outputs/kernel/robustness.json`.
 - [ ] **RV-08** report revision (≤ 20 pages).
 - [ ] **RV-09 [O]** gate: numbers equal outputs.
