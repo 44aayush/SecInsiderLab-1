@@ -2,6 +2,9 @@
 
 Stdlib only. A flow is rebuilt from its six forward packet features as TCP packets from a random
 10.99.x.y source; bpftool prog run feeds them to the real flowmeter, model and blocklist.
+Sources (RV-14): BENIGN flows get one source each; DDoS flows come in groups of block_after
+that share one source (distinct source ports), like one attacking host opening several flows,
+so the kernel's escalation (block after block_after Malicious flows) is visible.
 Every frame has the TCP timestamp option (doff 8, never below 60 bytes), so the kernel's padding
 rule (CICFlowMeter counted the Ethernet padding as payload) adds nothing and the measured payload
 equals the pool value exactly. Real Linux clients send that option too: their bare ACKs are 66-byte
@@ -21,9 +24,9 @@ from typing import Any
 
 import bpf_ctl
 import pktbuild
-from common import (EPHEMERAL_PORTS, NEGATIVE_LABEL, POSITIVE_LABEL, REPLAY_DST_IP,
-                    REPLAY_DST_PORT, REPLAY_MAX_PAYLOAD, REPLAY_MAX_PKTS, REPLAY_PER_CLASS,
-                    REPLAY_POOL_PATH, REPLAY_SRC_PREFIX, SEED)
+from common import (DEFAULT_BLOCK_AFTER, EPHEMERAL_PORTS, NEGATIVE_LABEL, POSITIVE_LABEL,
+                    REPLAY_DST_IP, REPLAY_DST_PORT, REPLAY_MAX_PAYLOAD, REPLAY_MAX_PKTS,
+                    REPLAY_PER_CLASS, REPLAY_POOL_PATH, REPLAY_SRC_PREFIX, SEED)
 
 PKTS, TOTAL, MAX, MIN, MEAN, ACT = ("Total Fwd Packets", "Total Length of Fwd Packets",
                                     "Fwd Packet Length Max", "Fwd Packet Length Min",
@@ -210,55 +213,126 @@ def frames(flow: Flow, src_ip: str, sport: int) -> list[bytes]:
     return out
 
 
+def tag_groups(flows: list[Flow], block_after: int) -> list[list[Flow]]:
+    """Split flows into send units; DDoS flows share a source in groups of block_after.
+
+    Each DDoS flow gets a "group" key (in place); flows with the same key use one source.
+
+    Args:
+        flows: Sampled flows.
+        block_after: DDoS flows per source.
+
+    Returns:
+        Units that must be sent together and in order: a BENIGN flow alone, or up to
+        block_after DDoS flows.
+    """
+    units: list[list[Flow]] = []
+    bad: list[Flow] = []
+    for flow in flows:
+        if flow["label"] != POSITIVE_LABEL:
+            units.append([flow])
+            continue
+        if len(bad) == max(block_after, 1):
+            bad = []
+        if not bad:
+            units.append(bad)
+        bad.append(flow)
+    gid = id(units)  # unique per call, so groups of different schedules never collide
+    for i, unit in enumerate(units):
+        if unit[0]["label"] == POSITIVE_LABEL:
+            for flow in unit:
+                flow["group"] = (gid, i)
+    return units
+
+
 class Schedule:  # pylint: disable=too-few-public-methods  # one query method is the whole API
-    """Random due times for flows, uniform in [0, SPREAD x timespan); rows interleave with live."""
+    """Random due times for send units, uniform in [0, SPREAD x timespan); rows interleave live."""
 
     def __init__(self, flows: list[Flow], timespan: float, rng: random.Random,
-                 clock: Callable[[], float] = time.monotonic) -> None:
-        """Draw one due time per flow; the clock starts now.
+                 clock: Callable[[], float] = time.monotonic,
+                 block_after: int = DEFAULT_BLOCK_AFTER) -> None:
+        """Draw one due time per unit (one flow, or a DDoS group); the clock starts now.
 
         Args:
             flows: Flows to inject (random order comes from the random times).
             timespan: Capture length in seconds.
             rng: Random source.
             clock: Monotonic seconds (replaceable in tests).
+            block_after: DDoS flows that share one source, injected together (they must fall
+                into the kernel's escalation window).
         """
         self._clock, self._t0 = clock, clock()
-        self.times = sorted(rng.uniform(0, SPREAD * timespan) for _ in flows)
-        self._items = list(zip(self.times, rng.sample(flows, len(flows))))
+        units = tag_groups(flows, block_after)
+        self.times = sorted(rng.uniform(0, SPREAD * timespan) for _ in units)
+        self._items = list(zip(self.times, rng.sample(units, len(units))))
 
     def due(self) -> list[Flow]:
         """Pop the flows whose time has come.
 
         Returns:
-            Flows due now, each returned exactly once over the schedule's life.
+            Flows due now (a DDoS group stays together, in order), each returned exactly once.
         """
         elapsed = self._clock() - self._t0
-        ready = [f for t, f in self._items if t <= elapsed]
+        ready = [unit for t, unit in self._items if t <= elapsed]
         self._items = self._items[len(ready):]
-        return ready
+        return [flow for unit in ready for flow in unit]
 
 
-def run(pin: str, flows: list[Flow], rng: random.Random,
-        used: set[int] | None = None) -> list[dict[str, Any]]:
-    """Send every flow through the pinned xdp_ids from its own random 10.99.x.y source.
+def _source_keys(flows: list[Flow], block_after: int) -> list[Any]:
+    """Name the source of each flow; equal keys share one source address.
+
+    Args:
+        flows: Flows in send order. A "group" key (set by tag_groups) is honoured; untagged DDoS
+            flows are grouped here in consecutive groups of block_after.
+        block_after: DDoS flows per source for untagged flows.
+
+    Returns:
+        One hashable key per flow; BENIGN flows each get their own.
+    """
+    keys: list[Any] = []
+    untagged_bad = 0
+    for i, flow in enumerate(flows):
+        if "group" in flow:
+            keys.append(flow["group"])
+        elif flow["label"] == POSITIVE_LABEL:
+            keys.append(("run", untagged_bad // max(block_after, 1)))
+            untagged_bad += 1
+        else:
+            keys.append(("single", i))
+    return keys
+
+
+def run(pin: str, flows: list[Flow], rng: random.Random, used: set[int] | None = None,
+        block_after: int = DEFAULT_BLOCK_AFTER) -> list[dict[str, Any]]:
+    """Send every flow through the pinned xdp_ids from a random 10.99.x.y source.
+
+    BENIGN flows have a source each; DDoS flows share one source per group of block_after (see
+    tag_groups), each with its own source port.
 
     Args:
         pin: Pin root of the loaded program.
-        flows: Pool entries.
+        flows: Pool entries, in send order.
         rng: Random source for addresses and ports.
         used: Hosts already taken by earlier calls (updated), so sources stay unique.
+        block_after: DDoS flows per source for flows that carry no group tag.
 
     Returns:
-        Ground truth {src_ip, sport, label, retvals} per flow (XDP action per packet).
+        Ground truth {src_ip, sport, label, retvals} per flow (XDP action per packet); src_ip
+        repeats within a DDoS group.
     """
     used = set() if used is None else used
-    hosts = rng.sample(sorted(set(range(1, (1 << HOST_BITS) - 1)) - used), len(flows))
-    used.update(hosts)
+    keys = _source_keys(flows, block_after)
+    free = sorted(set(range(1, (1 << HOST_BITS) - 1)) - used)
+    hosts = dict(zip(dict.fromkeys(keys), rng.sample(free, len(set(keys)))))
+    used.update(hosts.values())
+    taken: set[tuple[Any, int]] = set()  # (source key, port): one source, distinct 5-tuples
     out = []
-    for flow, host in zip(flows, hosts):
-        ip = f"{REPLAY_SRC_PREFIX}.{host >> 8}.{host & 0xFF}"
+    for flow, key in zip(flows, keys):
+        ip = f"{REPLAY_SRC_PREFIX}.{hosts[key] >> 8}.{hosts[key] & 0xFF}"
         sport = rng.randint(*EPHEMERAL_PORTS)
+        while (key, sport) in taken:
+            sport = rng.randint(*EPHEMERAL_PORTS)
+        taken.add((key, sport))
         retvals = [bpf_ctl.prog_run("xdp_ids", pin, f)[0] for f in frames(flow, ip, sport)]
         out.append({"src_ip": ip, "sport": sport, "label": flow["label"], "retvals": retvals})
     return out

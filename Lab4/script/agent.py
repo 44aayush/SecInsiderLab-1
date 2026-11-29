@@ -26,10 +26,10 @@ import bpf_ctl
 import flowview
 import kmodel
 import replay
-from common import (BPF_OBJ, DEFAULT_BLOCK_AFTER, DEFAULT_BLOCK_S, DEFAULT_IFACE, DEFAULT_OUT,
-                    DEFAULT_TIMESPAN_S, KERNEL_MODEL_PATH, MAX_BLOCK_AFTER, MAX_REPLAY,
-                    MAX_TIMESPAN_S, MGMT_IFACE, MODEL_MODES, NS_PER_S, PIN_DIR, POLL_INTERVAL_S,
-                    RESULTS_MAP, V_MALICIOUS, setup_logging)
+from common import (BPF_OBJ, DEFAULT_BLOCK_AFTER, DEFAULT_BLOCK_S, DEFAULT_ESCALATE_S,
+                    DEFAULT_IFACE, DEFAULT_OUT, DEFAULT_TIMESPAN_S, KERNEL_MODEL_PATH,
+                    MAX_BLOCK_AFTER, MAX_REPLAY, MAX_TIMESPAN_S, MGMT_IFACE, MODEL_MODES, NS_PER_S,
+                    PIN_DIR, POLL_INTERVAL_S, RESULTS_MAP, V_MALICIOUS, setup_logging)
 
 LOG = logging.getLogger(__name__)
 LOCK_DIR = Path("/run")
@@ -130,13 +130,15 @@ class Session:  # pylint: disable=too-many-instance-attributes  # config + lock 
     def replay(self, flows: list[replay.Flow]) -> list[dict[str, Any]]:
         """Send dataset flows through the running program (random 10.99.x.y sources).
 
+        DDoS flows share a source in groups of `block_after` (see `replay.run`).
+
         Args:
             flows: Pool entries from `replay.pick`.
 
         Returns:
             Ground truth per flow: src_ip, sport, label, retvals.
         """
-        return replay.run(self.pin, flows, random.Random(), self._hosts)
+        return replay.run(self.pin, flows, random.Random(), self._hosts, self.block_after)
 
     def stop(self) -> None:
         """Detach, unpin and release the lock; safe to call twice."""
@@ -235,7 +237,8 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     p.add_argument("--timespan", type=_bounded(1, MAX_TIMESPAN_S), default=DEFAULT_TIMESPAN_S)
     p.add_argument("--block-seconds", type=_bounded(1, MAX_BLOCK_S), default=DEFAULT_BLOCK_S)
     p.add_argument("--block-after", type=_bounded(1, MAX_BLOCK_AFTER), default=DEFAULT_BLOCK_AFTER,
-                   help="Malicious flows from one source (10 s window) before it is blocked")
+                   help=f"Malicious flows from one source ({DEFAULT_ESCALATE_S} s window) "
+                        "before it is blocked")
     p.add_argument("--model-file", type=Path, default=KERNEL_MODEL_PATH)
     p.add_argument("--replay", type=_bounded(0, MAX_REPLAY), default=0,
                    help="dataset flows replayed through the kernel program (half per class)")
@@ -263,7 +266,7 @@ def _capture(args: argparse.Namespace, base: Path, stop: threading.Event,
                       args.block_after)
     with session, open(f"{base}.jsonl", "w", encoding="utf-8") as sink:
         sched = replay.Schedule(replay.pick(args.replay) if args.replay else [], args.timespan,
-                                random.Random())
+                                random.Random(), block_after=args.block_after)
         deadline = time.monotonic() + args.timespan
         while not stop.is_set() and time.monotonic() < deadline:
             if flows := sched.due():

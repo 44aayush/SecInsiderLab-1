@@ -1,6 +1,8 @@
 """Tests for script/replay.py (no kernel: bpf_ctl.prog_run is replaced)."""
 from __future__ import annotations
 
+import collections
+import itertools
 import random
 from typing import Any
 
@@ -122,7 +124,7 @@ def test_sample_short_class() -> None:
 def test_schedule_times_in_window_and_each_flow_once() -> None:
     """Times lie in [0, 0.8 x timespan); every flow comes out exactly once, in time order."""
     now, flows = [100.0], _pool(10)
-    sched = replay.Schedule(flows, 50, random.Random(5), lambda: now[0])
+    sched = replay.Schedule(flows, 50, random.Random(5), lambda: now[0], block_after=1)
     assert len(sched.times) == len(flows) and sched.times == sorted(sched.times)
     assert all(0 <= t < 0.8 * 50 for t in sched.times)
     got: list[Any] = []
@@ -136,7 +138,7 @@ def test_schedule_times_in_window_and_each_flow_once() -> None:
 def test_schedule_due_per_tick() -> None:
     """Each tick returns exactly the flows with time <= elapsed that were not yet returned."""
     now = [100.0]
-    sched = replay.Schedule(_pool(10), 100, random.Random(6), lambda: now[0])
+    sched = replay.Schedule(_pool(10), 100, random.Random(6), lambda: now[0], block_after=1)
     done = 0
     for elapsed in (0, 10, 40, 79.9, 200):
         now[0] = 100.0 + elapsed
@@ -146,12 +148,28 @@ def test_schedule_due_per_tick() -> None:
     assert done == 20
 
 
+def test_schedule_keeps_ddos_groups_together_and_in_order() -> None:
+    """DDoS flows come out in groups of block_after (last may be smaller), never split."""
+    flows = _pool(10)
+    now = [0.0]
+    sched = replay.Schedule(flows, 50, random.Random(5), lambda: now[0], block_after=3)
+    now[0] = 1000.0  # everything is due
+    due = sched.due()
+    assert sorted(map(id, due)) == sorted(map(id, flows))
+    seen = [f["group"] for f in due if f["label"] == POSITIVE_LABEL]
+    runs = [len(list(grp)) for _, grp in itertools.groupby(seen)]
+    assert sorted(runs) == [1, 3, 3, 3]  # each group is contiguous
+    assert len(set(seen)) == len(runs)
+    assert not any("group" in f for f in due if f["label"] == NEGATIVE_LABEL)
+
+
 def test_run_keeps_sources_unique_across_calls(monkeypatch: pytest.MonkeyPatch) -> None:
     """A shared `used` set keeps sources unique over several calls."""
     monkeypatch.setattr(replay.bpf_ctl, "prog_run", lambda *_a: [2])
     used: set[int] = set()
     rng = random.Random(1)
-    out = [e["src_ip"] for _ in range(5) for e in replay.run("/p", _pool(2)[:4], rng, used)]
+    out = [e["src_ip"] for _ in range(5)
+           for e in replay.run("/p", _pool(2)[:4], rng, used, block_after=1)]
     assert len(set(out)) == len(out) == 20
 
 
@@ -165,14 +183,22 @@ def test_frames_flags_and_sizes() -> None:
     assert all(f[ETH_IP_TCP - 20 + 13] != FIN_ACK_FLAGS for f in out[:-1])
 
 
-def test_run_unique_sources_in_10_99(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Every flow gets its own 10.99.x.y source; all frames go to xdp_ids."""
+def _ips(truth: list[dict[str, Any]], label: str) -> list[str]:
+    """Return the source addresses of the ground-truth entries with one label."""
+    return [r["src_ip"] for r in truth if r["label"] == label]
+
+
+def test_run_sources_in_10_99_ddos_grouped(monkeypatch: pytest.MonkeyPatch) -> None:
+    """BENIGN flows have their own 10.99.x.y source; DDoS flows share one per block_after."""
     calls: list[tuple[str, str]] = []
     monkeypatch.setattr(replay.bpf_ctl, "prog_run",
                         lambda prog, pin, _data, repeat=1: calls.append((prog, pin)) or (2, 1))
     flows = replay.sample(_pool(), 40, random.Random(3))
-    out = replay.run("/pin", flows, random.Random(4))
-    assert len({r["src_ip"] for r in out}) == 40
+    out = replay.run("/pin", flows, random.Random(4), block_after=3)
+    benign, ddos = _ips(out, NEGATIVE_LABEL), _ips(out, POSITIVE_LABEL)
+    assert len(set(benign)) == 20 and not set(benign) & set(ddos)
+    # 20 DDoS flows in groups of 3: six sources with 3 flows and one with 2
+    assert sorted(collections.Counter(ddos).values()) == [2, 3, 3, 3, 3, 3, 3]
+    assert len({(r["src_ip"], r["sport"]) for r in out}) == 40  # distinct 5-tuples
     assert all(r["src_ip"].startswith("10.99.") for r in out)
-    assert all(len(r["retvals"]) == 3 for r in out)
     assert set(calls) == {("xdp_ids", "/pin")} and len(calls) == 120

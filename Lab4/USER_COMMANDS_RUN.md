@@ -177,10 +177,10 @@ Use two terminals in `Lab4/` with the stack up. Terminal B only works while A ru
 **Terminal A (keep running):**
 
 ```bash
-docker compose exec ids python3 script/agent.py --iface ext0 --model ALL --timespan 120 --replay 60 --block-after 1
+docker compose exec ids python3 script/agent.py --iface ext0 --model ALL --timespan 120 --replay 60
 ```
 
-`--block-after 1` is used here so that every Malicious replay source is also put on the blocklist (SS_K_5); with the default 3 each replayed flow only drops itself and the blocklist stays empty. Malicious lines appear with `DT: Malicious · XGB: Malicious` from 10.99.x.y sources. Alternative: the UI with Replay 60 and timespan 120.
+Replayed DDoS flows come in groups of 3 per source (the default `--block-after`), so Malicious sources reach the blocklist (SS_K_5); BENIGN flows have a source each and are never blocked. Malicious lines appear with `DT: Malicious · XGB: Malicious` from 10.99.x.y sources. Alternative: the UI with Replay 60 and timespan 120.
 
 **Terminal B (while A runs), one screenshot each:**
 
@@ -201,14 +201,14 @@ Expect `611: xdp  name xdp_ids … xlated 6080B  jited 3507B` (sizes after RV-14
 docker compose exec ids sh -c 'P=/sys/fs/bpf/lab4/ext0; echo "== maps =="; ls $P/maps; echo "== programs =="; ls $P/progs; echo "== config (mode 3 = ALL) =="; bpftool map lookup pinned $P/maps/config key 0 0 0 0; echo "== first node of the decision tree =="; bpftool map lookup pinned $P/maps/nodes key 0 0 0 0'
 ```
 - `maps` / `progs`: the model and the blocklist live in pinned kernel maps, next to the program.
-- Config: `mode: 3` = ALL, `n_xgb_trees: 20`, `block_ns: 60000000000` = 60 s block time, `escalate_ns: 10000000000` = 10 s window, `block_after: 1` (3 by default; 1 in this walk-through).
+- Config: `mode: 3` = ALL, `n_xgb_trees: 20`, `block_ns: 60000000000` = 60 s block time, `escalate_ns: 10000000000` = 10 s window, `block_after: 3` (the default).
 - Node 0 is the DT root: `feature 2` = Fwd Packet Length Max, its threshold, and the left/right child indices (`threshold 21, left 1, right 46` in the real run).
 
 ```bash
 # SS_K_4: counters kept inside the XDP program
 docker compose exec ids python3 -c "import sys; sys.path.insert(0, 'script'); import bpf_ctl, flowview; print(flowview.parse_stats(bpf_ctl.dump('stats', '/sys/fs/bpf/lab4/ext0')))"
 ```
-Real run (before RV-14, where one Malicious flow blocked its source; with the default `--block-after 3` replayed flows each use their own source, so `ST_BLOCKS_ADDED` stays 0 and `ST_DROP` counts the per-flow drops): `ST_PKTS 1202, ST_PASS 1172, ST_DROP 33, ST_FLOWS_CLASSIFIED 208, ST_FLOWS_MALICIOUS 30, ST_BLOCKS_ADDED 30, ST_NOT_TRACKED 3`. Expect `ST_FLOWS_MALICIOUS`, `ST_BLOCKS_ADDED` and `ST_DROP` all greater than 0. `ST_DROP` is at least `ST_BLOCKS_ADDED` because later packets of a blocked source are dropped too.
+Real run (2026-11-26, before RV-14, when each Malicious flow blocked its source; now `ST_BLOCKS_ADDED` is about a third of `ST_FLOWS_MALICIOUS`, one per group of 3 DDoS flows): `ST_PKTS 1202, ST_PASS 1172, ST_DROP 33, ST_FLOWS_CLASSIFIED 208, ST_FLOWS_MALICIOUS 30, ST_BLOCKS_ADDED 30, ST_NOT_TRACKED 3`. Expect `ST_FLOWS_MALICIOUS`, `ST_BLOCKS_ADDED` and `ST_DROP` all greater than 0. `ST_DROP` is at least `ST_BLOCKS_ADDED` because later packets of a blocked source are dropped too.
 
 ```bash
 # SS_K_5: the kernel blocklist

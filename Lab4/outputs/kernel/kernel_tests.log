@@ -34,4 +34,4 @@ tests/test_kernel.py::test_replay_through_xdp_ids PASSED                 [ 92%]
 tests/test_kernel.py::test_replay_evidence PASSED                        [ 96%]
 tests/test_kernel.py::test_record_evidence PASSED                        [100%]
 
-============================== 28 passed in 2.09s ==============================
+============================== 28 passed in 2.52s ==============================

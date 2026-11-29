@@ -346,9 +346,14 @@ static __always_inline void escalate(const struct ids_config *cfg, __u32 saddr, 
 	struct src_score *sc = bpf_map_lookup_elem(&src_score, &saddr);
 	__u32 need = cfg->block_after ? cfg->block_after : 1;
 	__u32 count = 1;
+	int fresh = !sc || now - sc->window_start_ns >= cfg->escalate_ns;
 
-	if (sc && now - sc->window_start_ns < cfg->escalate_ns)
-		count = sc->count + 1;
+	if (!fresh) {
+		/* other CPUs may score the same source: atomic add (no return value, so it also
+		 * builds without the v3 instruction set), then read the count back */
+		__sync_fetch_and_add(&sc->count, 1);
+		count = sc->count;
+	}
 	if (count >= need) {
 		__u64 until = now + cfg->block_ns;
 
@@ -358,12 +363,10 @@ static __always_inline void escalate(const struct ids_config *cfg, __u32 saddr, 
 			bpf_map_delete_elem(&src_score, &saddr);
 		return;
 	}
-	if (sc && count > 1) { /* same window: keep window_start_ns, bump the counter */
-		sc->count = count;
-	} else { /* no score yet or window over: start a new window */
-		struct src_score fresh = { .window_start_ns = now, .count = 1 };
+	if (fresh) { /* no score yet or window over: start a new window */
+		struct src_score first = { .window_start_ns = now, .count = 1 };
 
-		bpf_map_update_elem(&src_score, &saddr, &fresh, BPF_ANY);
+		bpf_map_update_elem(&src_score, &saddr, &first, BPF_ANY);
 	}
 }
 
@@ -396,7 +399,7 @@ int xdp_ids(struct xdp_md *ctx)
 	}
 
 	cfg = bpf_map_lookup_elem(&config, &zero);
-	if (!cfg) { /* no config: behave as mode OFF, fail open */
+	if (!cfg) { /* cannot happen for an ARRAY map (index 0 always exists); the verifier needs it */
 		stat_inc(ST_PASS);
 		return XDP_PASS;
 	}

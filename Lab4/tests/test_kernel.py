@@ -21,8 +21,8 @@ import pktbuild
 import replay
 from common import (BPF_OBJ, DEFAULT_BLOCK_AFTER, DEFAULT_ESCALATE_S, ETH_MIN_FRAME,
                     KERNEL_MODEL_PATH, LAB4_DIR, MODE_ALL, MODE_DT, MODE_XGB, N_FEATURES,
-                    N_TEST_VECS, NS_PER_S, REPLAY_POOL_PATH, RESULTS_MAP, STAT_NAMES,
-                    TEST_VECTORS_PATH)
+                    N_TEST_VECS, NEGATIVE_LABEL, NS_PER_S, REPLAY_POOL_PATH, RESULTS_MAP,
+                    STAT_NAMES, TEST_VECTORS_PATH)
 from conftest import FIXTURES
 
 pytestmark = pytest.mark.kernel
@@ -364,43 +364,64 @@ def test_kernel_parity(pin: str) -> None:
     assert [g["xgb_margin"] for g in got] == vecs["xgb_margin"]
 
 
-def _replay_flows(pin: str, count: int) -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]]]:
-    """Replay count pool flows with the real model; return the ground truth and flows by source."""
+def _replay_flows(pin: str, count: int) -> tuple[list[dict[str, Any]],
+                                                dict[tuple[str, int], dict[str, Any]]]:
+    """Replay count pool flows with the real model; return the ground truth and results.
+
+    DDoS flows share a source in groups of DEFAULT_BLOCK_AFTER (replay.run), so the results are
+    keyed by (source, source port).
+    """
     _configure(pin, kmodel.load(KERNEL_MODEL_PATH), MODE_ALL)
     truth = replay.run(pin, replay.sample(replay.load_pool(), count, random.Random(7)),
-                       random.Random(8))
-    by_src = {}
+                       random.Random(8), block_after=DEFAULT_BLOCK_AFTER)
+    by_flow = {}
     for entry in bpf_ctl.dump(RESULTS_MAP, pin):
         key, value = entry["formatted"]["key"], entry["formatted"]["value"]
-        by_src[socket.inet_ntoa(key["saddr"].to_bytes(4, "little"))] = value
-    return truth, by_src
+        by_flow[(socket.inet_ntoa(key["saddr"].to_bytes(4, "little")), key["sport"])] = value
+    return truth, by_flow
+
+
+def _expected_blocks(truth: list[dict[str, Any]],
+                     by_flow: dict[tuple[str, int], dict[str, Any]]) -> set[str]:
+    """Return the sources that had at least DEFAULT_BLOCK_AFTER Malicious replayed flows."""
+    bad: dict[str, int] = {}
+    for entry in truth:
+        verdict = by_flow[(entry["src_ip"], entry["sport"])]["verdict"]
+        bad[entry["src_ip"]] = bad.get(entry["src_ip"], 0) + (verdict == 1)
+    return {ip for ip, n in bad.items() if n >= DEFAULT_BLOCK_AFTER}
 
 
 @pytest.mark.skipif(not (REPLAY_POOL_PATH.exists() and KERNEL_MODEL_PATH.exists()),
                     reason="replay pool or kernel model not built")
 def test_replay_through_xdp_ids(pin: str) -> None:
-    """4 replayed flows (2 per class) give 4 classified flows from 10.99.x.y; blocks stay there."""
-    truth, by_src = _replay_flows(pin, 4)
-    assert sorted(by_src) == sorted(t["src_ip"] for t in truth)
-    assert all(ip.startswith("10.99.") and v["classified_ns"] > 0 for ip, v in by_src.items())
-    blocked = [socket.inet_ntoa(k.to_bytes(4, "little")) for k in _blocked(pin)]
-    assert all(ip.startswith("10.99.") for ip in blocked)
-    # Every replayed flow has its own source, so none reaches block_after (RV-14).
-    assert not blocked and _stats(pin)["ST_BLOCKS_ADDED"] == 0
+    """12 replayed flows (6 per class) are all classified; sources with >= block_after Malicious
+    flows are blocked, and no BENIGN source is (RV-14)."""
+    truth, by_flow = _replay_flows(pin, 12)
+    assert sorted(by_flow) == sorted((t["src_ip"], t["sport"]) for t in truth)
+    assert all(ip.startswith("10.99.") and v["classified_ns"] > 0 for (ip, _), v in by_flow.items())
+    blocked = {socket.inet_ntoa(k.to_bytes(4, "little")) for k in _blocked(pin)}
+    expected = _expected_blocks(truth, by_flow)
+    assert blocked == expected and len(expected) == 2  # 6 DDoS flows = 2 groups of 3
+    benign = {t["src_ip"] for t in truth if t["label"] == NEGATIVE_LABEL}
+    assert not blocked & benign
+    assert _stats(pin)["ST_BLOCKS_ADDED"] == len(expected)
 
 
 @pytest.mark.skipif(not (REPLAY_POOL_PATH.exists() and KERNEL_MODEL_PATH.exists()),
                     reason="replay pool or kernel model not built")
 def test_replay_evidence(pin: str) -> None:
     """Replay 100 flows and record how many of each label the kernel called Malicious."""
-    truth, by_src = _replay_flows(pin, 100)
+    truth, by_flow = _replay_flows(pin, 100)
     counts: dict[str, dict[str, int]] = {}
     for entry in truth:
         stat = counts.setdefault(entry["label"], {"flows": 0, "malicious": 0})
         stat["flows"] += 1
-        stat["malicious"] += by_src[entry["src_ip"]]["verdict"] == 1
+        stat["malicious"] += by_flow[(entry["src_ip"], entry["sport"])]["verdict"] == 1
+    blocked = {socket.inet_ntoa(k.to_bytes(4, "little")) for k in _blocked(pin)}
+    assert blocked == _expected_blocks(truth, by_flow)
+    assert not blocked & {t["src_ip"] for t in truth if t["label"] == NEGATIVE_LABEL}
     EVIDENCE_DIR.mkdir(parents=True, exist_ok=True)
-    text = json.dumps(counts, indent=1)
+    text = json.dumps({**counts, "sources_blocked": len(blocked)}, indent=1)
     (EVIDENCE_DIR / "replay_summary.json").write_text(text, encoding="utf-8")
     assert sum(c["flows"] for c in counts.values()) == 100
 

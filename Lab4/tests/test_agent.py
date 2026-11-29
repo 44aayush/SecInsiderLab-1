@@ -201,6 +201,16 @@ def test_main_passes_block_after_to_session(monkeypatch: pytest.MonkeyPatch,
     assert built[0][-1] == 5
 
 
+def test_session_replay_passes_block_after(env: FakeCtl, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Session.replay hands its block_after to replay.run (DDoS flows share a source)."""
+    got: list[Any] = []
+    monkeypatch.setattr(agent.replay, "run", lambda *a: got.append(a) or [])
+    del env
+    session = agent.Session(IFACE, "dt", FIXTURES / "always_malicious.json", block_after=5)
+    session.replay([])
+    assert got[0][-1] == 5
+
+
 def _row(result: str = "Normal", sport: int = 1) -> flowview.FlowRow:
     """Build a FlowRow.
 
@@ -258,7 +268,8 @@ class FakeSession:
         Returns:
             Fake ground truth.
         """
-        return [{"src_ip": "10.99.0.1", "sport": 1, "label": f, "retvals": [2]} for f in flows]
+        return [{"src_ip": "10.99.0.1", "sport": 1, "label": f["label"], "retvals": [2]}
+                for f in flows]
 
     def poll(self) -> tuple[list[flowview.FlowRow], dict[str, int]]:
         """Return one Malicious row and fixed stats.
@@ -293,7 +304,8 @@ def test_replay_flag_writes_ground_truth(monkeypatch: pytest.MonkeyPatch, tmp_pa
     monkeypatch.setattr(agent, "Session", FakeSession)
     monkeypatch.setattr(agent, "POLL_INTERVAL_S", 0.01)
     monkeypatch.setattr(agent, "setup_logging", lambda _out: None)
-    monkeypatch.setattr(agent.replay, "pick", lambda n: ["DDoS"] * n)
+    monkeypatch.setattr(agent.replay, "pick",
+                        lambda n: [{"label": "DDoS", "payloads": [0]} for _ in range(n)])
     monkeypatch.setattr(agent.replay, "SPREAD", 0.1)
     assert agent.main(["--timespan", "1", "--out", str(tmp_path), "--iface", IFACE,
                        "--replay", "3"]) == 0
