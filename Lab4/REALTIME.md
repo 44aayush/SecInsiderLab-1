@@ -109,8 +109,8 @@ Worked example (the flow of `test_flowmeter_tcp_fin`: SYN 0 B, PSH/ACK 100 B, AC
 |---|---|---|
 | Direction | forward only (ingress of `ext0`) | forward and backward |
 | Bwd and bidirectional features (Flow Duration, Flow Bytes/s, Flow Packets/s, Fwd Packets/s, all Bwd) | not available, so not used | present |
-| Flow timeout | none; an entry lives until LRU eviction | flow timeout and FIN termination end a flow |
-| Port reuse | a new connection with the same 5-tuple **continues** the old entry | a flow ends at FIN/timeout, the next one starts fresh |
+| Flow timeout | none; an entry lives until FIN/RST or LRU eviction | flow timeout and FIN termination end a flow |
+| Port reuse | a FIN or RST closes the record (RV-11), so the next connection with the same 5-tuple starts fresh; only a reused 5-tuple without FIN/RST (e.g. UDP) continues the old entry | a flow ends at FIN/timeout, the next one starts fresh |
 | Completed flows | classifies at flow end (FIN/RST) or at 8, 16, 32 ... packets | one row per completed flow |
 | Std features, header-length features | left out (integer sqrt, known CIC quirks) | present |
 | Destination Port, Init_Win_bytes_forward | excluded on purpose (shortcut features; port 80 is the demo servers' port) | present |
@@ -289,7 +289,7 @@ So that the UI shows a mix of Normal and Malicious rows without any attack tool,
 - **Packets:** BENIGN flows get one random source in 10.99.0.0/16 each; DDoS flows are grouped, `block_after` flows per source (`replay.tag_groups`; `replay.run` groups untagged flows itself), each with its own random source port; destination 172.28.2.10:80. All packets are TCP ACK (PSH|ACK when they carry payload); the last one carries FIN|ACK, which triggers the classification.
 - **Ground truth:** `outputs/realtime/<stamp>_<iface>_<model>_replay.json` (CLI) and the `replay` key of `GET /api/flows` (UI) list `src_ip`, `sport`, dataset `label` and the XDP action of every packet. Join them with the table on (src_ip, src_port) to compare verdict and label.
 - **Blocks** hit only 10.99.x.y sources, never the client or the servers. The grouping (RV-14) makes the escalation visible: a source whose `block_after` DDoS flows are all Malicious lands on the blocklist, BENIGN sources never do. A 20-flow replay (10 DDoS) gives 3 groups of 3 (3 blocked sources) and one group of 1 (dropped per flow, not blocked). `replay.Schedule` treats a group as one unit: its flows get one due time and are injected together and in order, so they fall into the 10 s escalation window; `ground truth` `src_ip` therefore repeats within a group.
-- **Limits:** inter-arrival times are **not** reproduced (the packets are microseconds apart), so the four IAT features differ from the dataset; they carry under 0.5 % of the model importance (CLAUDE.md 3.4). A flow with more than 8 packets is also classified at its 8th packet (section 4.1). No attack tool is used.
+- **Limits:** inter-arrival times are **not** reproduced (each replayed packet is a separate `bpftool prog run` process, so the packets are about 1.7 to 2.3 ms apart; the tree's only IAT split is at 232 ms, so the verdicts do not depend on the gap), so the four IAT features differ from the dataset; they carry under 0.5 % of the model importance (CLAUDE.md 3.4). A flow with more than 8 packets is also classified at its 8th packet (section 4.1). No attack tool is used.
 
 Kernel test evidence: `test_replay_through_xdp_ids` (12 flows: every source with at least `block_after` Malicious flows is blocked, no BENIGN source is) and `test_replay_evidence` (100 flows, `outputs/kernel/replay_summary.json`, also with the number of blocked sources).
 
@@ -351,23 +351,23 @@ docker compose down
 
 ---
 
-## 9. Measured numbers (CLAUDE.md 3.4 to 3.6 only)
+## 9. Measured numbers (after the review fix loop; CLAUDE.md 3.7)
 
 **Models** (test split, 33,463 rows): DT depth 3: F1 0.9986 (FP 15, FN 38); XGB 20 trees depth 4: F1 0.9989 (FP 11, FN 31) (`outputs/metrics/comparison_test.md`). Depth selection on validation F1 with tolerance 0.0005. Integer models give identical confusion matrices; parity 100 % on 33,463 rows, max margin error 4.5e-5. Fwd Packet Length Max and Total Length of Fwd Packets carry about 99 % of the importance, so the kernel model is essentially a payload-size rule.
 
-**Program** (verifier-accepted, `xdp_ids` and `classify_test`): 6,656 B xlated, 3,874 B JIT.
+**Program** (verifier-accepted, `xdp_ids` and `classify_test`): 6,712 B xlated, 3,901 B JIT.
 
 **Time per packet** (`BPF_PROG_TEST_RUN`, 100,000 repeats, median of 10 runs rounded half up, ns; quartiles in `outputs/kernel/timing_stats.json`; program time only, not driver or skb cost):
 
 | Packet | DT | XGB | ALL |
 |---|---:|---:|---:|
 | not tracked | 6 | 6 | 6 |
-| mid-flow | 53 | 53 | 53 |
-| classifying (FIN) | 208 | 385 | 402 |
+| mid-flow | 52 | 53 | 53 |
+| classifying (FIN) | 210 | 383 | 382 |
 
-**Kernel tests:** 39/39 pass, including exact parity on 1,024 test vectors. **Docker tests:** 6/6 pass. `task4_check.sh`: all PASS (ping by name and IP, HTTP to nginx and apache).
+**Kernel tests:** 40/40 pass, including exact parity on 1,024 test vectors (38 passed and 2 skipped when the mounted model was trained on the fixture, `run.sh --quick`). **Docker tests:** 7/7 pass. `task4_check.sh`: all PASS (ping by name and IP, HTTP to nginx and apache).
 
-**Live runs** (normal traffic, 60 s per model on `ext0`): DT, XGB and ALL each classified 118 flows (5 to 7 packets each, at FIN); 0 Malicious, 0 drops; client 138 / 138 / 140 OK, 0 FAIL. **Filter demo** (`always_malicious.json`, DT, block 20 s, 30 s run): 55 drops, 2 blocks (re-blocked after the 20 s expiry); the client timed out during each block and recovered in between. **UI API:** a 20 s ALL capture gave 41 classifications, all Normal. No XDP program was left on `ext0` after the runs.
+**Live runs** (2026-11-29, `outputs/realtime/20261129-05*`): normal traffic, 60 s per model on `ext0`: DT, XGB and ALL each classified 118 flows (5 to 7 packets each, at FIN); 0 Malicious, 0 drops. **Filter demo** (`always_malicious.json`, DT, `--block-after 1`, block 20 s, 30 s run): 57 drops, 2 blocks (re-blocked after the 20 s expiry). **Replay** (ALL, `--replay 20`, 40 s): 10 of 10 DDoS flows Malicious, 0 of 10 BENIGN flows, 3 sources blocked (12 drops, 106 classifications for 98 distinct flows). **RV-13** (ALL, 45 s): three normal 20-byte HTTP/1.0 requests from the client were Malicious (DT and XGB) and blocked 172.28.1.20 (3 Malicious flows, 1 block, 87 drops). No XDP program was left on `ext0` after the runs.
 
 ---
 
@@ -375,7 +375,7 @@ docker compose down
 
 - **Ingress only:** no Bwd or bidirectional features; the model cannot use them.
 - **Partial flows:** fewer than 8 packets and no FIN/RST means never classified.
-- **Port reuse:** a repeated 5-tuple continues the old entry (counters, IATs and `pkts` keep growing); there is no flow timeout.
+- **Port reuse:** since RV-11 a FIN or RST closes the record and a new connection on the same 5-tuple starts fresh; a reused 5-tuple without FIN/RST (e.g. UDP) still continues the old entry (counters, IATs and `pkts` keep growing); there is no idle flow timeout.
 - **Stage-0 limiter scope (RV-16):** it limits per source address, so it stops one host flooding tracked TCP/UDP (also SYN floods) but not spoofed random-source floods nor ICMP; both need other defences (SYN cookies / handshake check, RV-18, future work).
 - **Per-source blocking:** `--block-after` Malicious flows within 10 s block every TCP/UDP packet from that IP (a NAT'd network behind one address is blocked together). A single Malicious flow only drops its own 5-tuple. An attacker who spoofs `block_after` flows inside the window can still block a source (RV-18: handshake verification is future work). Not-tracked protocols still pass.
 - **Re-classification:** `verdict` is overwritten at each trigger while a flow is not dropped; the UI shows the latest. A flow classified Malicious (also at a power-of-two count, without FIN) is dropped per packet before the flowmeter for `block_ns`: its `flows` record stays frozen (dropped packets are not counted) and resumes after the drop expires, and its Malicious `results` entry is not overwritten in the meantime.
