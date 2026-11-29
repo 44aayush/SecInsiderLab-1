@@ -54,7 +54,7 @@ def table(header: list[str], rows: list[list[Any]]) -> str:
         Markdown text.
     """
     lines = ["| " + " | ".join(header) + " |", "|" + "---|" * len(header)]
-    lines += ["| " + " | ".join(str(c) for c in row) + " |" for row in rows]
+    lines += ["| " + " | ".join("n/a" if c is None else str(c) for c in row) + " |" for row in rows]
     return "\n".join(lines) + "\n"
 
 
@@ -111,10 +111,13 @@ def render(res: dict[str, Any], rate: int) -> str:
     parts += ["## Test rows with an exact duplicate in train\n", table(
         ["features", "overall", "BENIGN", "DDoS"],
         [[k, v["overall"], v["BENIGN"], v["DDoS"]] for k, v in res["duplicates"].items()]),
-        "## Subgroup recall of the deployed integer model\n",
+        "## Kernel-model detection by subgroup (DDoS rows: share detected; BENIGN rows: share "
+        "falsely flagged)\n",
         table(["group", "n", "DT", "XGB", "ALL"],
               [[k, v["n"], v["DT"], v["XGB"], v["ALL"]] for k, v in res["subgroups"].items()]),
-        f"DDoS test rows by Fwd Packet Length Max: {res['test_ddos_max_values']}\n",
+        "DDoS test rows by Fwd Packet Length Max\n",
+        table(["Fwd Packet Length Max", "rows"],
+              [[k, v] for k, v in res["test_ddos_max_values"].items()]),
         "## Operating point\n", table(
             ["model", "FPR", "false blocks / hour"],
             [[m, v["fpr"], v["false_blocks_per_hour"]] for m, v in res["operating"].items()]),
@@ -155,7 +158,8 @@ def main(argv: list[str] | None = None) -> int:
     res = plain(res)
     metrics = args.out / "metrics"
     metrics.mkdir(parents=True, exist_ok=True)
-    (metrics / "analysis.json").write_text(json.dumps(res, indent=2), encoding="utf-8")
+    text = json.dumps(res, indent=2, allow_nan=False)
+    (metrics / "analysis.json").write_text(text, encoding="utf-8")
     (metrics / "analysis.md").write_text(render(res, args.live_flows_per_min), encoding="utf-8")
     log.info("wrote %s", metrics / "analysis.md")
     return 0

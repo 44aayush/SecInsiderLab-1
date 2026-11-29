@@ -5,9 +5,12 @@ import json
 from pathlib import Path
 
 import numpy as np
+import pytest
+from sklearn.metrics import confusion_matrix, f1_score
 
 import analysis
 import analysis_rows
+import analysis_stats
 import train
 
 KEYS = ("dt_by_depth", "ablation", "seeds", "duplicates", "subgroups", "test_ddos_max_values",
@@ -21,6 +24,22 @@ def test_duplicate_share_zero_for_unique_rows() -> None:
     assert analysis_rows.duplicate_share(train_x, test_x) == 0.0
     test_x[3] = train_x[7]
     assert analysis_rows.duplicate_share(train_x, test_x) == 1 / 10
+
+
+def test_error_row_matches_sklearn() -> None:
+    """F1 and FPR follow the sklearn definitions on a hand example."""
+    y_true = np.array([1, 1, 1, 1, 0, 0, 0, 0, 0, 0])
+    y_pred = np.array([1, 1, 1, 0, 1, 1, 0, 0, 0, 0])
+    tn, fp, _, _ = confusion_matrix(y_true, y_pred).ravel()
+    row = analysis_stats.error_row(y_true, y_pred)
+    assert row["f1"] == pytest.approx(f1_score(y_true, y_pred))
+    assert row["fpr"] == pytest.approx(fp / (fp + tn))
+    assert (row["fp"], row["fn"]) == (2, 1)
+
+
+def test_share_of_empty_group_is_none() -> None:
+    """An empty selection gives None, not NaN."""
+    assert analysis_rows.share(np.array([1, 0]), np.array([False, False])) is None
 
 
 def test_main_smoke(fixture_csv: Path, tmp_path: Path) -> None:

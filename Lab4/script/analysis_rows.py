@@ -1,6 +1,7 @@
 """Duplicate, subgroup and operating-point tables of the deployed integer model (host only)."""
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -13,6 +14,8 @@ import preprocess as pp
 
 FWD_MAX_COL = 2
 SUBGROUP_VALUES = (20, 6)
+BENIGN_SUBGROUP_VALUE = 6
+MINUTES_PER_HOUR = 60
 CLASS_NAMES = {0: common.NEGATIVE_LABEL, 1: common.POSITIVE_LABEL}
 
 
@@ -63,8 +66,23 @@ def kernel_verdicts(kdict: dict[str, Any], x_test: np.ndarray) -> dict[str, np.n
         {"DT": 0/1 array, "XGB": 0/1 array, "ALL": 0/1 array}.
     """
     dt, margin = em.kernel_predictions(kdict, em.to_int_features(x_test))
-    xgb = (margin > 0).astype(np.int64)
-    return {"DT": dt, "XGB": xgb, "ALL": dt & xgb}
+    xgb = np.array([kmodel.xgb_verdict(int(m)) for m in margin], dtype=np.int64)
+    both = np.array([kmodel.final_verdict(common.MODE_ALL, int(d), int(x))
+                     for d, x in zip(dt, xgb)], dtype=np.int64)
+    return {"DT": dt, "XGB": xgb, "ALL": both}
+
+
+def share(flags: np.ndarray, mask: np.ndarray) -> float | None:
+    """Share of the masked rows that are flagged.
+
+    Args:
+        flags: 0/1 verdicts.
+        mask: Boolean row selection.
+
+    Returns:
+        Fraction in [0, 1], or None when the selection is empty (no NaN in the JSON).
+    """
+    return float(flags[mask].mean()) if mask.any() else None
 
 
 def subgroups(splits: pp.KernelSplits, verdicts: dict[str, np.ndarray]) -> dict[str, Any]:
@@ -83,9 +101,10 @@ def subgroups(splits: pp.KernelSplits, verdicts: dict[str, np.ndarray]) -> dict[
     other = ddos & ~np.isin(fwd_max, SUBGROUP_VALUES)
     if other.any():
         groups["DDoS other"] = other
-    groups["BENIGN"] = splits.y_test == 0
-    table = {name: {"n": int(mask.sum()),
-                    **{m: float(v[mask].mean()) for m, v in verdicts.items()}}
+    benign = splits.y_test == 0
+    groups[f"BENIGN max={BENIGN_SUBGROUP_VALUE}"] = benign & (fwd_max == BENIGN_SUBGROUP_VALUE)
+    groups["BENIGN"] = benign
+    table = {name: {"n": int(mask.sum()), **{m: share(v, mask) for m, v in verdicts.items()}}
              for name, mask in groups.items()}
     values, counts = np.unique(fwd_max[ddos], return_counts=True)
     return {"subgroups": table, "test_ddos_max_values": {str(int(v)): int(c)
@@ -105,8 +124,9 @@ def operating(splits: pp.KernelSplits, verdicts: dict[str, np.ndarray],
         {model: {fpr, false_blocks_per_hour}}.
     """
     benign = splits.y_test == 0
-    fprs = {m: float(v[benign].mean()) for m, v in verdicts.items()}
-    return {m: {"fpr": f, "false_blocks_per_hour": f * flows_per_min * 60}
+    fprs = {m: share(v, benign) for m, v in verdicts.items()}
+    return {m: {"fpr": f, "false_blocks_per_hour":
+                None if f is None else f * flows_per_min * MINUTES_PER_HOUR}
             for m, f in fprs.items()}
 
 
@@ -123,7 +143,7 @@ def deployed_depths(kdict: dict[str, Any]) -> tuple[int, int]:
     return int(meta["dt_depth"]), int(meta["xgb_depth"])
 
 
-def load_kernel(models_dir: Any) -> dict[str, Any]:
+def load_kernel(models_dir: Path) -> dict[str, Any]:
     """Load the deployed kernel model.
 
     Args:

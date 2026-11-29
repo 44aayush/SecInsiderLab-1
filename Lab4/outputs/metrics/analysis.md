@@ -46,15 +46,21 @@ Deployed depths: DT 6, XGB 4.
 | all10 | 0.345127 | 0.585092 | 0.16691 |
 | size_count | 0.960165 | 0.906598 | 0.999948 |
 
-## Subgroup recall of the deployed integer model
+## Kernel-model detection by subgroup (DDoS rows: share detected; BENIGN rows: share falsely flagged)
 
 | group | n | DT | XGB | ALL |
 |---|---|---|---|---|
 | DDoS max=20 | 12114 | 1.0 | 1.0 | 1.0 |
 | DDoS max=6 | 7088 | 0.995485 | 0.995626 | 0.995344 |
+| BENIGN max=6 | 3397 | 0.001178 | 0.002944 | 0.001178 |
 | BENIGN | 14261 | 0.00028 | 0.000771 | 0.00028 |
 
-DDoS test rows by Fwd Packet Length Max: {'6': 7088, '20': 12114}
+DDoS test rows by Fwd Packet Length Max
+
+| Fwd Packet Length Max | rows |
+|---|---|
+| 6 | 7088 |
+| 20 | 12114 |
 
 ## Operating point
 
