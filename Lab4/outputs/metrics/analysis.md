@@ -62,6 +62,33 @@ DDoS test rows by Fwd Packet Length Max
 | 6 | 7088 |
 | 20 | 12114 |
 
+## Test rows without a train duplicate (deployed integer model)
+
+n = 21914 rows (15997 DDoS).
+
+| model | F1 | FP | FN | FPR |
+|---|---|---|---|---|
+| DT | 0.998968 | 13 | 20 | 0.002197 |
+| XGB | 0.999312 | 9 | 13 | 0.001521 |
+| ALL | 0.999125 | 8 | 20 | 0.001352 |
+
+## PR-AUC (float models, test)
+
+| model | PR-AUC |
+|---|---|
+| DT | 0.998996 |
+| XGB | 0.999718 |
+
+## Packets passed before a replayed source was blocked
+
+| source | packets passed |
+|---|---|
+| 10.99.132.240 | 6 |
+| 10.99.159.149 | 16 |
+| 10.99.156.218 | 11 |
+
+Median 11, max 16 (ground truth of the committed live replay; outputs/realtime/20261129-050425_ext0_ALL_replay.json).
+
 ## Operating point
 
 | model | FPR | false flow drops / hour |
@@ -74,7 +101,7 @@ False flow drops per hour = FPR x 118 flows/min x 60; this assumes the live beni
 
 ## Pure-Python evaluator
 
-Median of 5 passes over the first 2000 test rows: 4.521803 us per classification (kmodel.dt_verdict and kmodel.xgb_margin), to compare with the kernel timings in outputs/kernel/timing_stats.json (ns).
+Median of 5 passes over the first 2000 test rows: 4.62398 us per classification (kmodel.dt_verdict and kmodel.xgb_margin), to compare with the kernel timings in outputs/kernel/timing_stats.json (ns).
 
 ## Deployed-depth DT
 

@@ -3,18 +3,20 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 from sklearn.metrics import confusion_matrix, f1_score
 
 import analysis
+import analysis_extra
 import analysis_rows
 import analysis_stats
 import train
 
 KEYS = ("dt_by_depth", "ablation", "seeds", "duplicates", "subgroups", "test_ddos_max_values",
-        "operating", "python_eval_us", "dt_text")
+        "operating", "dedup", "pr_auc", "python_eval_us", "dt_text")
 
 
 def test_duplicate_share_zero_for_unique_rows() -> None:
@@ -52,6 +54,26 @@ def test_main_smoke(fixture_csv: Path, tmp_path: Path) -> None:
     result = json.loads((tmp_path / "metrics" / "analysis.json").read_text(encoding="utf-8"))
     assert all(key in result for key in KEYS)
     assert (tmp_path / "metrics" / "analysis.md").is_file()
+
+
+def test_block_latency_counts_passes_before_the_block(tmp_path: Path) -> None:
+    """Packets passed before the block_after-th dropped flow's first drop; None without the file."""
+    flows = [{"src_ip": "a", "sport": i, "label": "DDoS", "retvals": rv}
+             for i, rv in enumerate(([2, 2, 1], [2, 1, 1], [2, 2, 2, 1, 1]))]
+    flows.append({"src_ip": "b", "sport": 9, "label": "BENIGN", "retvals": [2, 2]})
+    path = tmp_path / "replay.json"
+    path.write_text(json.dumps(flows), encoding="utf-8")
+    result = analysis_extra.block_latency(path, 3)
+    assert result == {"sources": {"a": 2 + 1 + 3}, "median": 6, "max": 6}
+    assert analysis_extra.block_latency(tmp_path / "none.json") is None
+
+
+def test_dedup_excludes_train_duplicates() -> None:
+    """Only the test row that does not occur in train is evaluated."""
+    splits = SimpleNamespace(x_train=np.array([[1.0, 2.0]]),
+                             x_test=np.array([[1.0, 2.0], [3.0, 4.0]]), y_test=np.array([1, 0]))
+    out = analysis_extra.dedup(splits, {"DT": np.array([0, 0])})
+    assert out["n"] == 1 and out["models"]["DT"]["fp"] == 0 and out["models"]["DT"]["fn"] == 0
 
 
 def test_python_eval_us_is_positive() -> None:

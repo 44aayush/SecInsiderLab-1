@@ -13,6 +13,7 @@ from typing import Any
 
 from sklearn.tree import export_text
 
+import analysis_extra as ax
 import analysis_rows as ar
 import analysis_stats as st
 import common
@@ -95,6 +96,23 @@ def _model_sections(res: dict[str, Any]) -> list[str]:
         table(["seed", "DT F1", "DT FPR", "XGB F1", "XGB FPR"], _seed_rows(res["seeds"]))]
 
 
+def _latency_parts(latency: dict[str, Any] | None) -> list[str]:
+    """Markdown of the block-latency section (empty if the replay file is absent).
+
+    Args:
+        latency: Output of analysis_extra.block_latency.
+
+    Returns:
+        Markdown parts.
+    """
+    if latency is None:
+        return []
+    return ["## Packets passed before a replayed source was blocked\n",
+            table(["source", "packets passed"], [[s, n] for s, n in latency["sources"].items()]),
+            f"Median {latency['median']}, max {latency['max']} (ground truth of the committed "
+            "live replay; outputs/realtime/20261129-050425_ext0_ALL_replay.json).\n"]
+
+
 def render(res: dict[str, Any], rate: int) -> str:
     """Markdown version of the analysis dict.
 
@@ -118,6 +136,14 @@ def render(res: dict[str, Any], rate: int) -> str:
         "DDoS test rows by Fwd Packet Length Max\n",
         table(["Fwd Packet Length Max", "rows"],
               [[k, v] for k, v in res["test_ddos_max_values"].items()]),
+        "## Test rows without a train duplicate (deployed integer model)\n",
+        f"n = {res['dedup']['n']} rows ({res['dedup']['n_ddos']} DDoS).\n",
+        table(["model", "F1", "FP", "FN", "FPR"],
+              [[m, r["f1"], r["fp"], r["fn"], r["fpr"]]
+               for m, r in res["dedup"]["models"].items()]),
+        "## PR-AUC (float models, test)\n",
+        table(["model", "PR-AUC"], [[m, v] for m, v in res["pr_auc"].items()]),
+        *_latency_parts(res["block_latency"]),
         "## Operating point\n", table(
             ["model", "FPR", "false flow drops / hour"],
             [[m, v["fpr"], v["false_flow_drops_per_hour"]] for m, v in res["operating"].items()]),
@@ -161,6 +187,8 @@ def main(argv: list[str] | None = None) -> int:
            "seeds": st.seed_variance(splits, depths), "duplicates": ar.duplicates(splits),
            **ar.subgroups(splits, verdicts),
            "operating": ar.operating(splits, verdicts, args.live_flows_per_min),
+           "dedup": ax.dedup(splits, verdicts), "pr_auc": ax.pr_auc(splits, depths),
+           "block_latency": ax.block_latency(),
            "python_eval_us": ar.python_eval_us(kdict, splits.x_test),
            "dt_text": export_text(tree, feature_names=splits.feature_names)}
     res = plain(res)

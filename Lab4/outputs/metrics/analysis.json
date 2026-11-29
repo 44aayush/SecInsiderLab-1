@@ -269,6 +269,43 @@
       "false_flow_drops_per_hour": 4.964589
     }
   },
-  "python_eval_us": 4.521803,
+  "dedup": {
+    "n": 21914,
+    "n_ddos": 15997,
+    "models": {
+      "DT": {
+        "f1": 0.998968,
+        "fp": 13,
+        "fn": 20,
+        "fpr": 0.002197
+      },
+      "XGB": {
+        "f1": 0.999312,
+        "fp": 9,
+        "fn": 13,
+        "fpr": 0.001521
+      },
+      "ALL": {
+        "f1": 0.999125,
+        "fp": 8,
+        "fn": 20,
+        "fpr": 0.001352
+      }
+    }
+  },
+  "pr_auc": {
+    "DT": 0.998996,
+    "XGB": 0.999718
+  },
+  "block_latency": {
+    "sources": {
+      "10.99.132.240": 6,
+      "10.99.159.149": 16,
+      "10.99.156.218": 11
+    },
+    "median": 11,
+    "max": 16
+  },
+  "python_eval_us": 4.62398,
   "dt_text": "|--- Fwd Packet Length Max <= 21.00\n|   |--- Total Length of Fwd Packets <= 19.00\n|   |   |--- Total Length of Fwd Packets <= 16.00\n|   |   |   |--- class: 0\n|   |   |--- Total Length of Fwd Packets >  16.00\n|   |   |   |--- class: 0\n|   |--- Total Length of Fwd Packets >  19.00\n|   |   |--- Fwd IAT Min <= 232249.00\n|   |   |   |--- class: 1\n|   |   |--- Fwd IAT Min >  232249.00\n|   |   |   |--- class: 0\n|--- Fwd Packet Length Max >  21.00\n|   |--- class: 0\n"
 }
