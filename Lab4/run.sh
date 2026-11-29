@@ -55,7 +55,11 @@ else
 fi
 
 echo "== 4/8 Build the XDP object (no root)"
-make -C xdp
+if command -v clang >/dev/null 2>&1; then
+  make -C xdp
+else
+  echo "clang not found: skipping the host BPF build (the IDS image builds the object)"
+fi
 
 echo "== 5/8 Build the IDS image"
 docker compose build ids

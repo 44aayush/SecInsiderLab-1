@@ -19,7 +19,7 @@ browser on the host -> http://172.28.0.2:8080 (mgmt0 only)
 ## Prerequisites
 
 - Linux with Docker (Engine 28.1 or newer, for `interface_name` in compose) and the Compose plugin; your user in the `docker` group.
-- [uv](https://docs.astral.sh/uv/) (installs CPython 3.12), git-lfs, make, clang, libbpf-dev (for the host `make -C xdp`).
+- [uv](https://docs.astral.sh/uv/) (installs CPython 3.12), git-lfs, make. Optional: clang and libbpf-dev (only for the host `make -C xdp`; run.sh skips that step without clang because the IDS image builds the BPF object).
 - Task 1 only: xdp-tools installed on the host (see Task 1 below). Nothing else is needed on the host: the BPF build and runtime for Tasks 2-4 live in the IDS image.
 - The dataset `Friday-WorkingHours-Afternoon-DDos.csv` is stored with git-lfs: run `git lfs pull` after cloning.
 
