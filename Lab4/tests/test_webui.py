@@ -66,10 +66,15 @@ def srv_fixture(monkeypatch, tmp_path: Path):
     server.server_close()
 
 
-def call(srv, path: str, body=None, raw: bytes | None = None):
-    """Do a request; return (status, parsed body or text)."""
+def call(srv, path: str, body=None, raw: bytes | None = None, headers: dict | None = None):
+    """Do a request; return (status, parsed body or text).
+
+    POSTs carry Content-Type application/json unless headers override it.
+    """
     data = raw if raw is not None else (None if body is None else json.dumps(body).encode())
-    req = urllib.request.Request(f"http://127.0.0.1:{srv.server_address[1]}{path}", data=data)
+    base = {"Content-Type": "application/json"} if data is not None else {}
+    req = urllib.request.Request(f"http://127.0.0.1:{srv.server_address[1]}{path}", data=data,
+                                 headers={**base, **(headers or {})})
     try:
         with urllib.request.urlopen(req, timeout=5) as res:
             text = res.read().decode()
@@ -172,6 +177,47 @@ def test_flows_shape(srv):
     assert set(data) == {"running", "remaining_s", "iface", "model", "stats", "rows", "replay"}
     assert data["running"] and data["rows"][0]["src_ip"] == "10.0.0.2"
     assert data["stats"] == {"ST_PKTS": 5}
+
+
+START = {"iface": "ext0", "timespan": 30, "model": "ALL"}
+
+
+def test_start_requires_json_content_type(srv):
+    """A form-style POST (text/plain, the CSRF vector) is 415 and starts nothing (RV-20)."""
+    for ctype in ("text/plain", "application/x-www-form-urlencoded"):
+        assert call(srv, "/api/start", START, headers={"Content-Type": ctype})[0] == 415
+    assert not FakeSession.instances
+    assert call(srv, "/api/flows")[1]["running"] is False
+
+
+def test_start_accepts_json_with_charset(srv):
+    """application/json; charset=utf-8 is still JSON."""
+    headers = {"Content-Type": "application/json; charset=utf-8"}
+    assert call(srv, "/api/start", START, headers=headers)[0] == 202
+
+
+def test_start_rejects_foreign_origin(srv):
+    """An Origin other than the server's own is 403 and starts nothing."""
+    for origin in ("http://evil.example", "null",
+                   f"http://localhost:{srv.server_address[1]}",
+                   f"https://127.0.0.1:{srv.server_address[1]}"):
+        assert call(srv, "/api/start", START, headers={"Origin": origin})[0] == 403
+    assert not FakeSession.instances
+
+
+def test_start_accepts_matching_origin(srv):
+    """The page's own origin (http://host:port) is accepted."""
+    origin = f"http://127.0.0.1:{srv.server_address[1]}"
+    assert call(srv, "/api/start", START, headers={"Origin": origin})[0] == 202
+
+
+def test_stop_checks_content_type_and_origin(srv):
+    """Stop is protected like start: wrong type 415, foreign origin 403, neither stops anything."""
+    assert call(srv, "/api/start", START)[0] == 202
+    assert call(srv, "/api/stop", {}, headers={"Content-Type": "text/plain"})[0] == 415
+    assert call(srv, "/api/stop", {}, headers={"Origin": "http://evil.example"})[0] == 403
+    assert call(srv, "/api/flows")[1]["running"] is True
+    assert call(srv, "/api/stop", {})[0] == 200
 
 
 def test_stop(srv):

@@ -28,6 +28,7 @@ INDEX_HTML = LAB4_DIR / "web" / "index.html"
 MAX_BODY = 4096
 MAX_ROWS = 500
 DEFAULT_PORT = 8080
+JSON_TYPE = "application/json"
 FlowKey = tuple[str, int, str, int, str]
 
 
@@ -233,9 +234,31 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self._send(HTTPStatus.NOT_FOUND, {"error": "not found"})
 
+    def _csrf_error(self) -> tuple[int, str] | None:
+        """Check a POST against cross-site request forgery (RV-20).
+
+        A page on another origin can send a form POST (text/plain, no preflight) to this server;
+        requiring application/json forces a CORS preflight that the server never grants, and the
+        Origin check rejects any browser request that does not come from this server's own page.
+
+        Returns:
+            (status, message) when the request must be refused, else None.
+        """
+        ctype = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+        if ctype != JSON_TYPE:
+            return HTTPStatus.UNSUPPORTED_MEDIA_TYPE, f"Content-Type must be {JSON_TYPE}"
+        origin = self.headers.get("Origin")
+        host, port = self.server.server_address[:2]
+        if origin is not None and origin != f"http://{host}:{port}":
+            return HTTPStatus.FORBIDDEN, "cross-origin request refused"
+        return None
+
     def do_POST(self) -> None:  # pylint: disable=invalid-name  # http.server naming
-        """Handle start and stop."""
+        """Handle start and stop (JSON only; same-origin only)."""
         cap = self.server.capture
+        if refused := self._csrf_error():
+            self._send(refused[0], {"error": refused[1]})
+            return
         try:
             length = int(self.headers.get("Content-Length") or 0)
         except ValueError:
