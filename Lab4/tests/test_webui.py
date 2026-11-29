@@ -211,6 +211,25 @@ def test_start_accepts_matching_origin(srv):
     assert call(srv, "/api/start", START, headers={"Origin": origin})[0] == 202
 
 
+def test_origin_normalised():
+    """Origin is parsed: port 80 may be omitted; scheme http, host and port must match."""
+    assert webui.origin_allowed("http://10.0.0.1", "10.0.0.1", 80)
+    assert webui.origin_allowed("http://10.0.0.1:80", "10.0.0.1", 80)
+    assert webui.origin_allowed("http://10.0.0.1:8080", "10.0.0.1", 8080)
+    assert not webui.origin_allowed("https://10.0.0.1", "10.0.0.1", 80)
+    assert not webui.origin_allowed("http://10.0.0.1:81", "10.0.0.1", 80)
+    assert not webui.origin_allowed("http://10.0.0.2", "10.0.0.1", 80)
+    assert not webui.origin_allowed("null", "10.0.0.1", 80)
+    assert not webui.origin_allowed("http://10.0.0.1:bad", "10.0.0.1", 80)
+
+
+def test_origin_wildcard_bind_uses_host_header():
+    """Bound to 0.0.0.0 the origin must match the request's Host header."""
+    assert webui.origin_allowed("http://a.example:8080", "0.0.0.0", 8080, "a.example:8080")
+    assert not webui.origin_allowed("http://evil.example", "0.0.0.0", 8080, "a.example:8080")
+    assert not webui.origin_allowed("http://a.example:8080", "0.0.0.0", 8080, None)
+
+
 def test_stop_checks_content_type_and_origin(srv):
     """Stop is protected like start: wrong type 415, foreign origin 403, neither stops anything."""
     assert call(srv, "/api/start", START)[0] == 202
