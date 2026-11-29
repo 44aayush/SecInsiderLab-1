@@ -267,4 +267,6 @@ The screenshots in `SS/` were taken on 2026-11-26, before the RV changes. The re
 | `SS_K_3`, `SS_K_4`, `SS_K_5`, `SS_K_6` | the section 7 `bpftool` map dumps during `agent.py --replay 60` | DT is depth 3 (9 nodes), 48-byte `config`, new maps `results`, `src_score`, `rate`; counters include `ST_RATE_LIMITED`; source blocks need `block_after` malicious flows |
 | `SS_T3_3` | UI with `ALL` (section 6) | counters of the current program |
 | `SS_DOCKER_IDS` | kernel tests in the IDS image (section 3) | 39 tests pass (was 18) |
-| `SS_T2_3` | `agent.py --model ALL` (section 5) | optional: current output |
+| `SS_T2_3` | `agent.py --model ALL` (section 5) | optional: current output; crop the shell line "Found existing alias for docker compose exec" out of the image |
+| `SS_K_1`, `SS_K_2`, `SS_K_5`, `SS_K_6`, `SS_K_7` | same commands as above | crop the shell line "Found existing alias for docker compose exec" out of the images |
+| install verification log | the RV-03 commands in `REVIEW.md` (appended with `tee -a` to `xdp_tools/logs/install_verify.log`, plus `sudo xdp-loader status` and `sudo xdp-loader features lo`) | the log does not exist yet; the report says so |

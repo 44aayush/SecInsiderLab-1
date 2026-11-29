@@ -258,17 +258,17 @@
   "operating": {
     "DT": {
       "fpr": 0.001052,
-      "false_blocks_per_hour": 7.446883
+      "false_flow_drops_per_hour": 7.446883
     },
     "XGB": {
       "fpr": 0.000771,
-      "false_blocks_per_hour": 5.461048
+      "false_flow_drops_per_hour": 5.461048
     },
     "ALL": {
       "fpr": 0.000701,
-      "false_blocks_per_hour": 4.964589
+      "false_flow_drops_per_hour": 4.964589
     }
   },
-  "python_eval_us": 4.925414,
+  "python_eval_us": 4.521803,
   "dt_text": "|--- Fwd Packet Length Max <= 21.00\n|   |--- Total Length of Fwd Packets <= 19.00\n|   |   |--- Total Length of Fwd Packets <= 16.00\n|   |   |   |--- class: 0\n|   |   |--- Total Length of Fwd Packets >  16.00\n|   |   |   |--- class: 0\n|   |--- Total Length of Fwd Packets >  19.00\n|   |   |--- Fwd IAT Min <= 232249.00\n|   |   |   |--- class: 1\n|   |   |--- Fwd IAT Min >  232249.00\n|   |   |   |--- class: 0\n|--- Fwd Packet Length Max >  21.00\n|   |--- class: 0\n"
 }

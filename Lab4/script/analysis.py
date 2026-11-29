@@ -119,15 +119,17 @@ def render(res: dict[str, Any], rate: int) -> str:
         table(["Fwd Packet Length Max", "rows"],
               [[k, v] for k, v in res["test_ddos_max_values"].items()]),
         "## Operating point\n", table(
-            ["model", "FPR", "false blocks / hour"],
-            [[m, v["fpr"], v["false_blocks_per_hour"]] for m, v in res["operating"].items()]),
-        f"False blocks per hour = FPR x {rate} flows/min x 60; this assumes the live benign "
-        "traffic follows the dataset's benign distribution.\n",
+            ["model", "FPR", "false flow drops / hour"],
+            [[m, v["fpr"], v["false_flow_drops_per_hour"]] for m, v in res["operating"].items()]),
+        f"False flow drops per hour = FPR x {rate} flows/min x 60; this assumes the live benign "
+        "traffic follows the dataset's benign distribution. A Malicious verdict drops only its own "
+        "5-tuple; a source block needs block_after false positives from one source within the "
+        "escalation window.\n",
         "## Pure-Python evaluator\n",
         f"Median of {ar.EVAL_PASSES} passes over the first {ar.EVAL_ROWS} test rows: "
         f"{res['python_eval_us']} us per classification (kmodel.dt_verdict and "
-        "kmodel.xgb_margin), to compare with the kernel timings in outputs/kernel/timing_stats.json "
-        "(ns).\n",
+        "kmodel.xgb_margin), to compare with the kernel timings in "
+        "outputs/kernel/timing_stats.json (ns).\n",
         "## Deployed-depth DT\n", "```\n" + res["dt_text"] + "```\n"]
     return "\n".join(parts)
 

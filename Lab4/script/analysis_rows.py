@@ -118,7 +118,11 @@ def subgroups(splits: pp.KernelSplits, verdicts: dict[str, np.ndarray]) -> dict[
 
 def operating(splits: pp.KernelSplits, verdicts: dict[str, np.ndarray],
               flows_per_min: int) -> dict[str, Any]:
-    """Test FPR of each kernel model and the implied false blocks per hour.
+    """Test FPR of each kernel model and the implied false flow drops per hour.
+
+    A Malicious verdict drops only its own 5-tuple, so FPR x flow rate counts false flow drops;
+    a false source block needs block_after false positives from one source within the escalation
+    window and is much rarer.
 
     Args:
         splits: Kernel splits.
@@ -126,11 +130,11 @@ def operating(splits: pp.KernelSplits, verdicts: dict[str, np.ndarray],
         flows_per_min: Live benign flow rate.
 
     Returns:
-        {model: {fpr, false_blocks_per_hour}}.
+        {model: {fpr, false_flow_drops_per_hour}}.
     """
     benign = splits.y_test == 0
     fprs = {m: share(v, benign) for m, v in verdicts.items()}
-    return {m: {"fpr": f, "false_blocks_per_hour":
+    return {m: {"fpr": f, "false_flow_drops_per_hour":
                 None if f is None else f * flows_per_min * MINUTES_PER_HOUR}
             for m, f in fprs.items()}
 

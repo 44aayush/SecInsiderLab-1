@@ -64,17 +64,17 @@ DDoS test rows by Fwd Packet Length Max
 
 ## Operating point
 
-| model | FPR | false blocks / hour |
+| model | FPR | false flow drops / hour |
 |---|---|---|
 | DT | 0.001052 | 7.446883 |
 | XGB | 0.000771 | 5.461048 |
 | ALL | 0.000701 | 4.964589 |
 
-False blocks per hour = FPR x 118 flows/min x 60; this assumes the live benign traffic follows the dataset's benign distribution.
+False flow drops per hour = FPR x 118 flows/min x 60; this assumes the live benign traffic follows the dataset's benign distribution. A Malicious verdict drops only its own 5-tuple; a source block needs block_after false positives from one source within the escalation window.
 
 ## Pure-Python evaluator
 
-Median of 5 passes over the first 2000 test rows: 4.925414 us per classification (kmodel.dt_verdict and kmodel.xgb_margin), to compare with the kernel timings in outputs/kernel/timing_stats.json (ns).
+Median of 5 passes over the first 2000 test rows: 4.521803 us per classification (kmodel.dt_verdict and kmodel.xgb_margin), to compare with the kernel timings in outputs/kernel/timing_stats.json (ns).
 
 ## Deployed-depth DT
 
