@@ -48,7 +48,7 @@ Contents: 1 Topology | 2 Capture | 3 Flowmeter | 4 Classifier | 5 Filter | 6 Use
 4. TCP: the 20 B header must fit (this also covers the flag octet at byte offset 13); `doff >= 5`; `l4len = doff * 4`; ports via `bpf_ntohs`; `tcp_flags` = the flag octet.
 5. UDP: the 8 B header must fit; `l4len = 8`; ports via `bpf_ntohs`.
 6. Any other IP protocol (ICMP, ...) is not tracked.
-7. `payload = (s32)ntohs(tot_len) - ihl_bytes - l4len`; negative means inconsistent lengths, not tracked. **Payload is derived from the IP length, never from the frame length, so Ethernet padding is never counted.**
+7. Validate against the real frame: `ntohs(tot_len) >= ihl_bytes + l4len` and `14 + ihl_bytes + l4len <= frame_len`, otherwise the packet is malformed and not tracked (O13). Then `payload = max(frame_len, 60) - 14 - ihl_bytes - l4len` (RV-11). **Payload follows CICFlowMeter: the Ethernet padding up to the 60-byte minimum counts, so a bare segment in a 54-byte frame measures 6 bytes and a 66-byte one (timestamp option) measures 0.**
 
 The flow key (`struct flow_key`, 16 B) is filled with `saddr`, `daddr` (network byte order, as in the header), `sport`, `dport` (host order), `proto` and 3 pad bytes (zeroed by `__builtin_memset`, which matters because the map hashes all 16 bytes).
 
@@ -182,7 +182,7 @@ If any step raises, `stop()` runs. `stop()` order: detach, unpin, attachment che
 
 ### 6.2 Poll loop
 
-`agent._capture` loops until `--timespan` (default 30 s, 1..3600) or a signal: `session.poll()` then `stop.wait(POLL_INTERVAL_S = 1.0)`. `poll()` runs `bpftool -j map dump pinned <pin>/maps/flows` and `.../stats`. The dumps are BTF-decoded: every element has a `formatted` dict (`key`, `value`; per-CPU maps give `values[{cpu, value}]`). The whole `flows` map is dumped every second.
+`agent._capture` loops until `--timespan` (default 30 s, 1..3600) or a signal: `session.poll()` then `stop.wait(POLL_INTERVAL_S = 1.0)`. `poll()` runs `bpftool -j map dump pinned <pin>/maps/results` and `.../stats`. A FIN or RST classifies the flow, writes `results[key]` and deletes `flows[key]` (CICFlowMeter ends a record at the first FIN), which is why the UI reads `results`. The dumps are BTF-decoded: every element has a `formatted` dict (`key`, `value`; per-CPU maps give `values[{cpu, value}]`). The whole `results` map is dumped every second.
 
 - `saddr`/`daddr` come out as a little-endian read of the network-order bytes (33554442 = 10.0.0.2), so `flowview._ip` uses `value.to_bytes(4, "little")` and `socket.inet_ntoa`.
 - Only flows with `classified_ns != 0` become rows.
@@ -315,7 +315,7 @@ bpf_ctl.batch(kmodel.batch_lines(m, pin) + [kmodel.config_line(MODE_ALL, m, 60 *
 steps = [(pktbuild.SYN, 0), (pktbuild.PSH | pktbuild.ACK, 100), (pktbuild.ACK, 50), (pktbuild.FIN | pktbuild.ACK, 0)]
 for flags, n in steps:  # XDP_PASS = 2, XDP_DROP = 1
     print("action", bpf_ctl.prog_run("xdp_ids", pin, pktbuild.tcp("10.0.0.2", "10.0.0.1", 40000, 80, flags, n))[0])
-print(bpf_ctl.dump("flows", pin)[0]["formatted"]["value"])   # features' raw state + verdicts
+print(bpf_ctl.dump("results", pin)[0]["formatted"]["value"])   # verdicts; the FIN deleted the flows record
 print({e["formatted"]["key"]: sum(v["value"] for v in e["formatted"]["values"]) for e in bpf_ctl.dump("stats", pin)})
 bpf_ctl.unpin(pin)
 ```
@@ -329,7 +329,7 @@ docker compose exec ids python3 script/agent.py --iface ext0 --model ALL --times
 # in a second shell, while the agent runs (the pins exist only during a session):
 docker compose exec ids bpftool net show               # xdpgeneric on ext0
 docker compose exec ids bpftool map dump pinned /sys/fs/bpf/lab4/ext0/maps/stats
-docker compose exec ids bpftool map dump pinned /sys/fs/bpf/lab4/ext0/maps/flows
+docker compose exec ids bpftool map dump pinned /sys/fs/bpf/lab4/ext0/maps/results   # verdicts (flows holds open records)
 docker compose down
 ```
 
@@ -373,7 +373,7 @@ docker compose down
 - **Per-source blocking:** one Malicious flow blocks every TCP/UDP packet from that IP (a NAT'd network behind one address is blocked together). Not-tracked protocols still pass.
 - **Re-classification:** `verdict` is overwritten at each trigger; the UI shows the latest.
 - **Counters are not atomic across CPUs** (the flow state is updated without locks); small races are accepted at demo rates. `stats` is per-CPU and exact once summed.
-- **Dumping cost:** the agent dumps the whole `flows` map once per second; the maps hold up to 65,536 flows and 65,536 blocked sources (LRU eviction, no expiry sweep).
+- **Dumping cost:** the agent dumps the whole `results` map once per second; the maps hold up to 65,536 flows and 65,536 blocked sources (LRU eviction, no expiry sweep).
 - **float32:** sklearn and XGBoost compare float32 inputs; IAT values above 2^24 us could flip a split in rare cases (the parity step measures this).
 - **Domain shift:** the models learned the 2017 testbed. The live demo (Docker-local HTTP, sub-millisecond IATs, tiny busybox GETs) produced no Malicious verdicts; if normal flows ever do, the client gets blocked: stop and report, do not tune thresholds ad hoc.
 - **Generic XDP** is slower than native and runs after skb allocation; `--xdp-mode native` exists but is not used or verified here.

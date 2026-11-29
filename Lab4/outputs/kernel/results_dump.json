@@ -19,11 +19,11 @@
    "0x00"
   ],
   "value": [
-   "0xc4",
-   "0x0c",
-   "0xf4",
-   "0x1c",
-   "0x4f",
+   "0x15",
+   "0x47",
+   "0xe1",
+   "0x21",
+   "0xcc",
    "0xba",
    "0x00",
    "0x00",
@@ -74,7 +74,7 @@
     ]
    },
    "value": {
-    "classified_ns": 204848950938820,
+    "classified_ns": 205385904506645,
     "pkts": 4,
     "xgb_margin": 0,
     "dt_verdict": 0,

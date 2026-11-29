@@ -207,7 +207,7 @@ static __always_inline int parse_pkt(struct xdp_md *ctx, struct pkt_info *p)
 	struct iphdr *ip;
 	void *l4;
 	__u32 ihl_bytes, l4len;
-	__s32 payload, wire_len = (__s32)(data_end - data);
+	__s32 payload, hdrs, wire_len, frame_len = (__s32)(data_end - data);
 
 	if ((void *)(eth + 1) > data_end)
 		return -1;
@@ -246,10 +246,14 @@ static __always_inline int parse_pkt(struct xdp_md *ctx, struct pkt_info *p)
 	} else {
 		return -1;
 	}
-	if (wire_len < ETH_MIN_FRAME) /* the NIC pads short frames; CICFlowMeter saw the padding */
-		wire_len = ETH_MIN_FRAME;
-	payload = wire_len - (__s32)sizeof(*eth) - (__s32)ihl_bytes - (__s32)l4len;
-	if (payload < 0) /* inconsistent lengths: not tracked */
+	hdrs = (__s32)(ihl_bytes + l4len);
+	/* lengths must agree with the real (unpadded) frame (O13): malformed is not tracked */
+	if ((__s32)bpf_ntohs(ip->tot_len) < hdrs || (__s32)sizeof(*eth) + hdrs > frame_len)
+		return -1;
+	/* the NIC pads short frames and CICFlowMeter counted the padding (K1) */
+	wire_len = frame_len < ETH_MIN_FRAME ? ETH_MIN_FRAME : frame_len;
+	payload = wire_len - (__s32)sizeof(*eth) - hdrs; /* >= 0: headers fit the frame */
+	if (payload < 0) /* belt and braces for the verifier's range tracking */
 		return -1;
 	p->payload = payload;
 	return 0;

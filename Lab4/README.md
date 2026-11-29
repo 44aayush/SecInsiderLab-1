@@ -8,7 +8,7 @@ Group G8. One XDP program (`xdp/lab4_xdp.bpf.c`) captures packets, computes flow
 client (172.28.1.20) --front--> ext0 [IDS container: XDP program xdp_ids]
                                   1 capture   : XDP hook, ingress of ext0 (before the kernel stack)
                                   2 blocklist : source IPv4 blocked? -> XDP_DROP
-                                  3 flowmeter : LRU map "flows" (5-tuple -> counters, sizes, IATs)
+                                  3 flowmeter : LRU map "flows" (5-tuple -> counters, sizes, IATs); "results" keeps the last verdicts
                                   4 classify  : DT / XGB tree walk over maps "nodes"/"roots" (integer)
                                   5 filter    : Malicious -> blocklist[src] = now + block_ns; XDP_DROP
                                PASS -> ip_forward -> int0 (MASQUERADE) --back--> nginx 172.28.2.10 / apache 172.28.2.11

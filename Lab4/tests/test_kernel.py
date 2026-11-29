@@ -38,8 +38,9 @@ EXPIRY_SLEEP_S = 0.05
 UDP_PKTS_BELOW, UDP_PAYLOAD = 7, 10
 MID_PAYLOAD, FIN_FLAGS = 100, pktbuild.FIN | pktbuild.ACK
 LEAF_ONE = 1 << 16
-TS_DOFF = 5 + pktbuild.TCP_TS_WORDS  # doff 8: 66-byte frames, no Ethernet padding
-PAD_BYTES = ETH_MIN_FRAME - 54  # a bare 54-byte frame counts this many payload bytes
+TS_DOFF = pktbuild.TCP_HDR // pktbuild.WORD + pktbuild.TCP_TS_WORDS  # doff 8: 66-byte frames, no Ethernet padding
+BARE_TCP_FRAME = 14 + pktbuild.IP_HDR + pktbuild.TCP_HDR  # Ethernet + IPv4 + TCP, no payload
+PAD_BYTES = ETH_MIN_FRAME - BARE_TCP_FRAME  # a bare TCP frame counts this many payload bytes
 FLOW_PKTS_AT_FIN, UDP_RECHECK_PKTS = 3, 8
 SHORT_FRAME, DUMMY_FRAME = 20, bytes(64)
 NORMAL = {"nodes": [[-1, 0, 0, 0, 0]], "dt_root": 0, "xgb_roots": [0], "xgb_base_margin": 0}
@@ -237,7 +238,23 @@ def test_powers_of_two_keep_record(pin: str) -> None:
     assert flow["classified_ns"] == res["classified_ns"] > 0
 
 
+def _patched(frame: bytes, offset: int, value: bytes) -> bytes:
+    """Return a copy of frame with bytes overwritten at offset (to forge inconsistent headers)."""
+    return frame[:offset] + value + frame[offset + len(value):]
+
+
+ETH_HDR_LEN = 14
+TOT_LEN_OFF = ETH_HDR_LEN + 2  # IPv4 tot_len field
+DOFF_OFF = ETH_HDR_LEN + pktbuild.IP_HDR + 12  # TCP data-offset octet
+OVERRUN_DOFF, SHORT_TOT_LEN, BIG_PAYLOAD = 6, pktbuild.IP_HDR, 200
+
 NOT_TRACKED = {
+    # The TCP header claims 4 bytes past the end of the frame; padding must not hide that (O13).
+    "doff_overrun": _patched(pktbuild.tcp(SRC, DST, SPORT, DPORT, pktbuild.ACK), DOFF_OFF,
+                             bytes([OVERRUN_DOFF << 4])),
+    # tot_len leaves no room for the TCP header although the frame is long (O13).
+    "tot_len_short": _patched(pktbuild.tcp(SRC, DST, SPORT, DPORT, pktbuild.ACK, BIG_PAYLOAD),
+                              TOT_LEN_OFF, struct.pack("!H", SHORT_TOT_LEN)),
     "arp": pktbuild.arp(),
     "ipv6": pktbuild.ipv6(),
     "icmp": pktbuild.icmp(SRC, DST),
