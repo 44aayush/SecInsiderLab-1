@@ -67,9 +67,9 @@ docker compose up -d
 docker compose exec ids python3 script/agent.py --iface ext0 --model ALL --timespan 30
 ```
 
-Flags: `--iface` (default `ext0`), `--model {DT,XGB,ALL}` (default ALL), `--timespan` seconds, `--block-seconds` (default 60), `--block-after` (1..100, default 3), `--model-file`, `--xdp-mode {skb,native}` (default skb), `--replay N` (0..100, default 0; dataset flows replayed through the kernel program), `--out`. Output: one JSON line per classified flow and `outputs/realtime/<time>_<iface>_<model>.jsonl` plus `_summary.json`.
+Flags: `--iface` (default `ext0`), `--model {DT,XGB,ALL}` (default ALL), `--timespan` seconds, `--block-seconds` (default 60), `--block-after` (1..100, default 3), `--rate-pps` (0..1000000, default 1000; per-source stage-0 token bucket, 0 = off), `--burst` (1..1000000, default 2000), `--model-file`, `--xdp-mode {skb,native}` (default skb), `--replay N` (0..100, default 0; dataset flows replayed through the kernel program), `--out`. Output: one JSON line per classified flow and `outputs/realtime/<time>_<iface>_<model>.jsonl` plus `_summary.json`.
 
-ALL runs both models in the kernel; a flow is Malicious only if DT and XGB agree. A Malicious verdict first drops only its own 5-tuple (for `--block-seconds`, even after a FIN closed the record); the source IPv4 is blocked for `--block-seconds` only after `--block-after` Malicious flows within a 10 s window (the counter counts Malicious verdicts: with `--block-seconds` below 10 a 5-tuple re-classified after its drop expired can count again), so one spoofed flow cannot block a source (`--block-after 1` blocks at the first one). Only IPv4 TCP/UDP is classified; everything else passes. XDP sees ingress only, so only forward-direction features are used.
+ALL runs both models in the kernel; a flow is Malicious only if DT and XGB agree. A Malicious verdict first drops only its own 5-tuple (for `--block-seconds`, even after a FIN closed the record); the source IPv4 is blocked for `--block-seconds` only after `--block-after` Malicious flows within a 10 s window (the counter counts Malicious verdicts: with `--block-seconds` below 10 a 5-tuple re-classified after its drop expired can count again), so one spoofed flow cannot block a source (`--block-after 1` blocks at the first one). A stage-0 per-source token bucket (`--rate-pps`, `--burst`) drops packets of a source that exceeds its rate before any flow state is created: it covers per-source floods of tracked TCP/UDP (including SYN floods from one source), not floods with spoofed random sources and not ICMP (SYN cookies / handshake check, RV-18, are future work). Only IPv4 TCP/UDP is classified; everything else passes. XDP sees ingress only, so only forward-direction features are used.
 
 Evidence tables for the report (shallow-tree baselines, feature ablation, split-seed variance, duplicate share, subgroup recall, operating FPR) are in `outputs/metrics/analysis.md` (and `analysis.json`). Run it after `train.py`; it reads the deployed depths from `models/kernel_model.json`:
 
@@ -114,6 +114,8 @@ Services: nginx (172.28.2.10), apache (172.28.2.11), pinger (172.28.2.30), clien
 
 ## Tests
 
+The e2e tests skip when `Friday-WorkingHours-Afternoon-DDos.csv` is a git-lfs pointer (`git lfs pull`); `LAB4_CSV=<path>` points them at another copy.
+
 ```bash
 .venv/bin/pytest -m "not e2e and not kernel and not docker" -q   # unit tests, no root
 .venv/bin/pytest -m e2e -q                                        # full CSV
@@ -123,6 +125,8 @@ docker run --rm --privileged -v "$PWD/models:/lab4/models:ro" lab4-ids:latest \
 ```
 
 ## Security note
+
+The web UI refuses cross-site requests (RV-20): `POST /api/start` and `/api/stop` need `Content-Type: application/json` (415 otherwise) and, if an `Origin` header is sent, it must be the server's own `http://host:port` (403 otherwise).
 
 The IDS container runs `privileged` (it loads BPF programs, mounts bpffs, changes sysctls) and Docker access via the `docker` group is root-equivalent on the host. Use this on a lab VM only. Task 1 never attaches to a real interface.
 

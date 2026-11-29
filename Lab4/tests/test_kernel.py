@@ -19,10 +19,10 @@ import bpf_ctl
 import kmodel
 import pktbuild
 import replay
-from common import (BPF_OBJ, DEFAULT_BLOCK_AFTER, DEFAULT_ESCALATE_S, ETH_MIN_FRAME,
-                    KERNEL_MODEL_PATH, LAB4_DIR, MODE_ALL, MODE_DT, MODE_XGB, N_FEATURES,
-                    N_TEST_VECS, NEGATIVE_LABEL, NS_PER_S, REPLAY_POOL_PATH, RESULTS_MAP,
-                    STAT_NAMES, TEST_VECTORS_PATH)
+from common import (BPF_OBJ, DEFAULT_BLOCK_AFTER, DEFAULT_BURST, DEFAULT_ESCALATE_S,
+                    ETH_MIN_FRAME, KERNEL_MODEL_PATH, LAB4_DIR, MAX_RATE_PPS, MODE_ALL, MODE_DT,
+                    MODE_XGB, N_FEATURES, N_TEST_VECS, NEGATIVE_LABEL, NS_PER_S, REPLAY_POOL_PATH,
+                    RESULTS_MAP, STAT_NAMES, TEST_VECTORS_PATH)
 from conftest import FIXTURES
 
 pytestmark = pytest.mark.kernel
@@ -67,10 +67,16 @@ def _send(pin: str, frame: bytes, repeat: int = 1) -> int:
 
 def _configure(  # pylint: disable=too-many-arguments,too-many-positional-arguments  # config knobs
         pin: str, model: dict[str, Any], mode: int, block_ns: int = BLOCK_NS,
-        block_after: int = DEFAULT_BLOCK_AFTER, escalate_ns: int = ESCALATE_NS) -> None:
-    """Write the model into the maps and set mode and escalation (config is a single batch)."""
+        block_after: int = DEFAULT_BLOCK_AFTER, escalate_ns: int = ESCALATE_NS,
+        rate_pps: int = 0, burst: int = DEFAULT_BURST) -> None:
+    """Write the model into the maps and set mode, escalation and the stage-0 limiter.
+
+    The limiter is off (rate_pps 0) unless a test asks for it, so tests that send many packets
+    from one source see the classifier only. Config is a single batch.
+    """
     bpf_ctl.batch(kmodel.batch_lines(model, pin)
-                  + [kmodel.config_line(mode, model, block_ns, pin, block_after, escalate_ns)])
+                  + [kmodel.config_line(mode, model, block_ns, pin, block_after, escalate_ns,
+                                        rate_pps, burst)])
 
 
 def _stats(pin: str) -> dict[str, int]:
@@ -228,6 +234,62 @@ def test_block_after_one_is_immediate(pin: str) -> None:
     assert _blocked(pin) == [_ip_key(SRC)]
     assert not _scores(pin)
     assert _send(pin, pktbuild.tcp(SRC, DST, SPORT + 1, DPORT, pktbuild.ACK)) == DROP
+
+
+RATE_BURST, RATE_PKTS = 5, 10
+RATE_REFILL_SLEEP_S = 0.05
+
+
+def _ack(src: str) -> bytes:
+    """Return a bare ACK frame of the shared 5-tuple from src."""
+    return pktbuild.tcp(src, DST, SPORT, DPORT, pktbuild.ACK)
+
+
+def test_rate_limit_burst_then_drop(pin: str) -> None:
+    """Rate 10 pps, burst 5, ten packets in one run: five pass, five are rate limited (RV-16).
+
+    One prog_run with repeat 10 sends them within microseconds, so the refill is negligible.
+    """
+    _configure(pin, NORMAL, MODE_DT, rate_pps=RATE_PKTS, burst=RATE_BURST)
+    assert _send(pin, _ack(SRC), RATE_PKTS) == DROP  # the last of the ten
+    stats = _stats(pin)
+    assert (stats["ST_RATE_LIMITED"], stats["ST_DROP"]) == (RATE_PKTS - RATE_BURST,) * 2
+    (flow,) = _flows(pin)
+    assert flow["pkts"] == RATE_BURST  # no state for the limited packets
+    assert _send(pin, _ack(SRC2)) == PASS  # another source has its own bucket
+
+
+def test_rate_limit_sequence(pin: str) -> None:
+    """Back-to-back single packets: the first burst pass, the rest drop; no flow growth."""
+    _configure(pin, NORMAL, MODE_DT, rate_pps=1, burst=RATE_BURST)  # 1 pps: refill is negligible
+    got = [_send(pin, _ack(SRC)) for _ in range(RATE_PKTS)]
+    assert got == [PASS] * RATE_BURST + [DROP] * (RATE_PKTS - RATE_BURST)
+    assert _stats(pin)["ST_RATE_LIMITED"] == RATE_PKTS - RATE_BURST
+    assert [f["pkts"] for f in _flows(pin)] == [RATE_BURST]
+    assert _send(pin, _ack(SRC2)) == PASS
+    assert _stats(pin)["ST_RATE_LIMITED"] == RATE_PKTS - RATE_BURST
+
+
+def test_rate_limit_refills(pin: str) -> None:
+    """A drained bucket refills with time: burst 1 at 1000 pps passes again after 50 ms."""
+    _configure(pin, NORMAL, MODE_DT, rate_pps=1000, burst=1)
+    assert _send(pin, _ack(SRC), 2) == DROP
+    time.sleep(RATE_REFILL_SLEEP_S)
+    assert _send(pin, _ack(SRC)) == PASS
+
+
+def test_rate_limit_off(pin: str) -> None:
+    """rate_pps 0 disables the limiter whatever the burst."""
+    _configure(pin, NORMAL, MODE_DT, rate_pps=0, burst=1)
+    assert _send(pin, _ack(SRC), RATE_PKTS) == PASS
+    assert _stats(pin)["ST_RATE_LIMITED"] == 0
+
+
+def test_rate_limit_skips_untracked(pin: str) -> None:
+    """Not-tracked frames (here ICMP) are never rate limited (O13)."""
+    _configure(pin, NORMAL, MODE_DT, rate_pps=1, burst=1)
+    assert _send(pin, pktbuild.icmp(SRC, DST), RATE_PKTS) == PASS
+    assert _stats(pin)["ST_RATE_LIMITED"] == 0
 
 
 def test_mode_all_requires_both(pin: str) -> None:
@@ -443,6 +505,11 @@ def _timing(pin: str, model: dict[str, Any]) -> dict[str, int]:
         src_mid, src_fin = f"10.1.{i}.1", f"10.1.{i}.2"
         timing[f"mid_flow_{mode_name}"] = _avg_ns(
             pin, pktbuild.tcp(src_mid, DST, SPORT, DPORT, pktbuild.PSH | pktbuild.ACK, MID_PAYLOAD))
+        if mode == MODE_DT:  # the limiter adds one map lookup and update to every tracked packet
+            _configure(pin, model, mode, rate_pps=MAX_RATE_PPS, burst=MAX_RATE_PPS)
+            timing["mid_flow_DT_rate_limiter"] = _avg_ns(pin, pktbuild.tcp(
+                f"10.1.{i}.3", DST, SPORT, DPORT, pktbuild.PSH | pktbuild.ACK, MID_PAYLOAD))
+            _configure(pin, model, mode)
         timing[f"classify_fin_{mode_name}"] = _avg_ns(
             pin, pktbuild.tcp(src_fin, DST, SPORT, DPORT, FIN_FLAGS))
         # The FIN path must have classified (Normal), otherwise the number measures something else.

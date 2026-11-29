@@ -86,3 +86,4 @@ def test_parse_stats_sums_cpus() -> None:
     assert list(stats) == list(STAT_NAMES)
     assert (stats["ST_PKTS"], stats["ST_PASS"], stats["ST_DROP"]) == (4, 4, 0)
     assert stats["ST_FLOWS_CLASSIFIED"] == 1
+    assert stats["ST_RATE_LIMITED"] == 0  # counters the dump does not carry stay 0 (RV-16)

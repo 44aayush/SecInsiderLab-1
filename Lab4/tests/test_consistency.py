@@ -7,8 +7,8 @@ import common
 import kmodel
 
 HEADER = Path(__file__).resolve().parents[1] / "xdp" / "lab4_common.h"
-STAT_COUNT = 7
-CONFIG_BYTES = 40
+STAT_COUNT = 8
+CONFIG_BYTES = 48
 V_NONE_VALUE = 255
 
 
@@ -39,7 +39,8 @@ def test_defines_match_common() -> None:
     defines = parse_defines()
     assert set(defines) == {
         "N_FEATURES", "MAX_NODES", "MAX_TREES", "MAX_TREE_DEPTH", "LEAF_SHIFT",
-        "CLASSIFY_MIN_PKTS", "MAX_FLOWS", "MAX_BLOCKED", "N_TEST_VECS", "ETH_MIN_FRAME"}
+        "CLASSIFY_MIN_PKTS", "MAX_FLOWS", "MAX_BLOCKED", "N_TEST_VECS", "ETH_MIN_FRAME",
+        "NANO_TOKENS"}
     for name, value in defines.items():
         assert getattr(common, name) == value, name
 
@@ -64,13 +65,13 @@ def test_verdicts_and_stats_match_common() -> None:
 
 
 def test_config_struct_matches_kmodel() -> None:
-    """struct ids_config is 40 B and kmodel.CONFIG_FMT packs its fields in header order (RV-14)."""
+    """struct ids_config is 48 B and kmodel.CONFIG_FMT packs its fields in header order (RV-14)."""
     text = HEADER.read_text(encoding="utf-8")
     body = re.search(r"struct ids_config \{(.*?)\};", text, re.S)
     assert body
     fields = re.findall(r"(__[us]\d+)\s+(\w+);", body[1])
     assert [n for _, n in fields] == ["mode", "n_xgb_trees", "xgb_base_margin", "block_ns",
-                                      "escalate_ns", "block_after", "pad"]
+                                      "escalate_ns", "block_after", "rate_pps", "burst", "pad"]
     code = {"__u32": "I", "__s64": "q", "__u64": "Q"}
     assert "<" + "".join(code[t] for t, _ in fields) == kmodel.CONFIG_FMT
     assert struct.calcsize(kmodel.CONFIG_FMT) == CONFIG_BYTES
@@ -79,6 +80,14 @@ def test_config_struct_matches_kmodel() -> None:
 def test_block_after_limits() -> None:
     """The RV-14 defaults are sane: 1 <= default <= max."""
     assert 1 <= common.DEFAULT_BLOCK_AFTER <= common.MAX_BLOCK_AFTER
+
+
+def test_rate_limiter_constants_match_header() -> None:
+    """The rate defaults sit inside their bounds (RV-16)."""
+    assert parse_defines()["NANO_TOKENS"] == common.NANO_TOKENS
+    assert 0 <= common.DEFAULT_RATE_PPS <= common.MAX_RATE_PPS
+    assert 1 <= common.DEFAULT_BURST <= common.MAX_RATE_PPS
+    assert (1 << 32) * common.NANO_TOKENS < 1 << 64  # cap = burst * NANO_TOKENS cannot overflow
 
 
 def test_kernel_features_match_header() -> None:

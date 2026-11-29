@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0
 /* Lab 4: in-kernel DDoS detection and filtering (CLAUDE.md 4.1, 5.1-5.3).
- * Program xdp_ids: parse, per-flow counters, DT/XGB tree walk, per-flow drop, source blocklist.
+ * Program xdp_ids: parse, per-source rate limit, per-flow counters, DT/XGB tree walk, per-flow drop, source blocklist.
  * Program classify_test: runs the same classifier on test_vecs[] for parity tests.
  * Fail-open: every internal error returns XDP_PASS. */
 #include <linux/bpf.h>
@@ -68,6 +68,13 @@ struct {
 	__type(key, __u32);
 	__type(value, struct src_score);
 } src_score SEC(".maps");
+
+struct {
+	__uint(type, BPF_MAP_TYPE_LRU_HASH);
+	__uint(max_entries, MAX_BLOCKED);
+	__type(key, __u32);
+	__type(value, struct rate_state);
+} rate SEC(".maps");
 
 struct {
 	__uint(type, BPF_MAP_TYPE_PERCPU_ARRAY);
@@ -370,6 +377,48 @@ static __always_inline void escalate(const struct ids_config *cfg, __u32 saddr, 
 	}
 }
 
+/* Purpose: stage-0 per-source token bucket (RV-16). Ported from the per-source limiter of
+ * ../Lab3/xdp/ratelimit/xdp_ratelimit.bpf.c (map keyed by source address, LRU eviction), but a
+ * token bucket (rate_pps refill, burst capacity) replaces its fixed one-second window, so a
+ * source cannot send a double burst around a window edge.
+ * Tokens are nano-tokens: a packet costs NANO_TOKENS and elapsed_ns * rate_pps adds nano-tokens
+ * directly, so no division is needed. A new source starts with a full bucket.
+ * Counters are updated without atomics: two CPUs racing on one source may grant or deny a few
+ * packets too many, which is accepted for a rate limiter. Fail open: a failed map update passes.
+ * Inputs: config, source address, time. Return: 1 if the packet is over the limit. */
+static __always_inline int rate_limited(const struct ids_config *cfg, __u32 saddr, __u64 now)
+{
+	__u64 burst = cfg->burst ? cfg->burst : 1; /* a bucket must hold one packet */
+	__u64 cap = burst * NANO_TOKENS; /* <= 2^32 * 1e9 < 2^64: no overflow */
+	struct rate_state *rs;
+	__u64 tokens, elapsed;
+
+	if (!cfg->rate_pps)
+		return 0;
+	rs = bpf_map_lookup_elem(&rate, &saddr);
+	if (!rs) { /* first packet of this source: full bucket minus this packet */
+		struct rate_state init = { .last_ns = now, .tokens = cap - NANO_TOKENS };
+
+		bpf_map_update_elem(&rate, &saddr, &init, BPF_ANY);
+		return 0;
+	}
+	elapsed = now > rs->last_ns ? now - rs->last_ns : 0; /* clock skew between CPUs */
+	/* guard elapsed * rate_pps against 64-bit overflow: past cap / rate the bucket is full */
+	if (elapsed >= cap / cfg->rate_pps)
+		tokens = cap;
+	else
+		tokens = rs->tokens + elapsed * cfg->rate_pps;
+	if (tokens > cap)
+		tokens = cap;
+	rs->last_ns = now;
+	if (tokens < NANO_TOKENS) { /* empty: keep the partial refill, drop the packet */
+		rs->tokens = tokens;
+		return 1;
+	}
+	rs->tokens = tokens - NANO_TOKENS;
+	return 0;
+}
+
 /* Purpose: the real-time cycle. Return: XDP_PASS or XDP_DROP. */
 SEC("xdp")
 int xdp_ids(struct xdp_md *ctx)
@@ -402,6 +451,11 @@ int xdp_ids(struct xdp_md *ctx)
 	if (!cfg) { /* cannot happen for an ARRAY map (index 0 always exists); the verifier needs it */
 		stat_inc(ST_PASS);
 		return XDP_PASS;
+	}
+	if (rate_limited(cfg, p.key.saddr, now)) { /* stage 0: before any flow state is created */
+		stat_inc(ST_RATE_LIMITED);
+		stat_inc(ST_DROP);
+		return XDP_DROP;
 	}
 	if (flow_dropped(cfg, &p.key, now)) {
 		stat_inc(ST_DROP);

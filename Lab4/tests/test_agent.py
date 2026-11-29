@@ -11,7 +11,8 @@ import pytest
 
 import agent
 import flowview
-from common import DEFAULT_BLOCK_AFTER, MAX_BLOCK_AFTER
+from common import (DEFAULT_BLOCK_AFTER, DEFAULT_BURST, DEFAULT_RATE_PPS, MAX_BLOCK_AFTER,
+                    MAX_RATE_PPS)
 from conftest import FIXTURES
 
 IFACE = "veth0"
@@ -163,11 +164,36 @@ def test_cli_block_after_default_and_bounds() -> None:
     assert agent.parse_args(["--block-after", "100"]).block_after == MAX_BLOCK_AFTER
 
 
+def test_cli_rate_flags_default_and_bounds() -> None:
+    """--rate-pps (0..MAX) and --burst (1..MAX) default to the common.py values (RV-16)."""
+    args = agent.parse_args([])
+    assert (args.rate_pps, args.burst) == (DEFAULT_RATE_PPS, DEFAULT_BURST)
+    args = agent.parse_args(["--rate-pps", "0", "--burst", str(MAX_RATE_PPS)])
+    assert (args.rate_pps, args.burst) == (0, MAX_RATE_PPS)
+    assert agent.parse_args(["--rate-pps", str(MAX_RATE_PPS)]).rate_pps == MAX_RATE_PPS
+    for bad in (["--rate-pps", "-1"], ["--rate-pps", str(MAX_RATE_PPS + 1)], ["--burst", "0"],
+                ["--burst", str(MAX_RATE_PPS + 1)]):
+        with pytest.raises(SystemExit):
+            agent.parse_args(bad)
+
+
+def test_session_passes_rate_to_config_line(env: FakeCtl, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Session.start hands rate_pps and burst (default and explicit) to kmodel.config_line."""
+    del env
+    seen: list[dict[str, Any]] = []
+    monkeypatch.setattr(agent.kmodel, "config_line", lambda *_a, **kw: seen.append(kw) or "line")
+    for extra in ({}, {"rate_pps": 7, "burst": 9}):
+        with agent.Session(IFACE, "dt", FIXTURES / "always_malicious.json", **extra):
+            pass
+    assert seen == [{"rate_pps": DEFAULT_RATE_PPS, "burst": DEFAULT_BURST},
+                    {"rate_pps": 7, "burst": 9}]
+
+
 def test_session_passes_block_after_to_config_line(env: FakeCtl,
                                                    monkeypatch: pytest.MonkeyPatch) -> None:
     """Session.start hands block_after (default and explicit) to kmodel.config_line."""
     seen: list[tuple[Any, ...]] = []
-    monkeypatch.setattr(agent.kmodel, "config_line", lambda *a: seen.append(a) or "line")
+    monkeypatch.setattr(agent.kmodel, "config_line", lambda *a, **_kw: seen.append(a) or "line")
     for value in (None, 7):
         extra = {} if value is None else {"block_after": value}
         with agent.Session(IFACE, "dt", FIXTURES / "always_malicious.json", **extra):
@@ -198,7 +224,7 @@ def test_main_passes_block_after_to_session(monkeypatch: pytest.MonkeyPatch,
     monkeypatch.setattr(agent, "setup_logging", lambda _out: None)
     assert agent.main(["--timespan", "1", "--out", str(tmp_path), "--iface", IFACE,
                        "--block-after", "5"]) == 0
-    assert built[0][-1] == 5
+    assert built[0][5] == 5  # block_after follows iface, model, model_file, block_s, xdp_mode
 
 
 def test_session_replay_passes_block_after(env: FakeCtl, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -8,8 +8,9 @@ from pathlib import Path
 import pytest
 
 import kmodel
-from common import (DEFAULT_BLOCK_AFTER, DEFAULT_ESCALATE_S, MAX_NODES, MAX_TREE_DEPTH, MAX_TREES,
-                    MODE_ALL, MODE_DT, MODE_OFF, MODE_XGB, NS_PER_S, V_NONE)
+from common import (DEFAULT_BLOCK_AFTER, DEFAULT_BURST, DEFAULT_ESCALATE_S, DEFAULT_RATE_PPS,
+                    MAX_NODES, MAX_TREE_DEPTH, MAX_TREES, MODE_ALL, MODE_DT, MODE_OFF, MODE_XGB,
+                    NS_PER_S, V_NONE)
 
 PIN = "/sys/fs/bpf/lab4"
 LEAF0, LEAF1 = [-1, 0, 0, 0, 0], [-1, 0, 0, 0, 1]
@@ -126,20 +127,22 @@ def test_batch_lines_format() -> None:
     assert lines[3] == f"{head}roots key hex 00 00 00 00 value hex 00 00 00 00"
     assert lines[5].endswith("key hex 02 00 00 00 value hex 02 00 00 00")
     line = kmodel.config_line(MODE_ALL, model, 60 * 10**9, PIN, block_after=4,
-                              escalate_ns=7 * 10**9)
+                              escalate_ns=7 * 10**9, rate_pps=50, burst=9)
     prefix = f"map update pinned {PIN}/maps/config key hex 00 00 00 00 value hex "
     assert line.startswith(prefix)
     value = bytes.fromhex(line[len(prefix):])
-    assert len(value) == 40
-    # mode, n_trees, base margin, block_ns, escalate_ns, block_after, pad
-    assert struct.unpack(kmodel.CONFIG_FMT, value) == (MODE_ALL, 2, -5, 60 * 10**9, 7 * 10**9, 4, 0)
+    assert len(value) == 48
+    # mode, n_trees, base margin, block_ns, escalate_ns, block_after, rate_pps, burst, pad
+    assert struct.unpack(kmodel.CONFIG_FMT, value) == (MODE_ALL, 2, -5, 60 * 10**9, 7 * 10**9, 4,
+                                                       50, 9, 0)
 
 
 def test_config_line_defaults() -> None:
     """Without keywords the RV-14 defaults (3 flows, 10 s window) are written."""
     line = kmodel.config_line(MODE_ALL, _model(HAND["nodes"], xgb_roots=[1]), 1, PIN)
     fields = struct.unpack(kmodel.CONFIG_FMT, bytes.fromhex(line.rsplit("value hex ", 1)[1]))
-    assert fields[4:] == (DEFAULT_ESCALATE_S * NS_PER_S, DEFAULT_BLOCK_AFTER, 0)
+    assert fields[4:] == (DEFAULT_ESCALATE_S * NS_PER_S, DEFAULT_BLOCK_AFTER, DEFAULT_RATE_PPS,
+                          DEFAULT_BURST, 0)
 
 
 def test_load_save_roundtrip(tmp_path: Path) -> None:

@@ -74,7 +74,7 @@ function render(s) {
   const st = s.stats || {};
   const counters = `packets ${st.ST_PKTS ?? 0}, dropped ${st.ST_DROP ?? 0}, `
     + `classified ${st.ST_FLOWS_CLASSIFIED ?? 0}, malicious ${st.ST_FLOWS_MALICIOUS ?? 0}, `
-    + `blocks ${st.ST_BLOCKS_ADDED ?? 0}`;
+    + `blocks ${st.ST_BLOCKS_ADDED ?? 0}, rate-limited ${st.ST_RATE_LIMITED ?? 0}`;
   const idle = s.iface ? `Finished on ${s.iface} (${s.model}) | ${counters}` : "Idle.";
   $("status").textContent = s.running
     ? `Running on ${s.iface} (${s.model}), ${s.remaining_s} s left | ${counters}`

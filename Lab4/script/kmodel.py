@@ -11,12 +11,14 @@ import struct
 from pathlib import Path
 from typing import Any, Sequence
 
-from common import (DEFAULT_BLOCK_AFTER, DEFAULT_ESCALATE_S, MAX_NODES, MAX_TREE_DEPTH, MAX_TREES,
-                    MODE_ALL, MODE_DT, MODE_XGB, N_FEATURES, NS_PER_S, V_NONE)
+from common import (DEFAULT_BLOCK_AFTER, DEFAULT_BURST, DEFAULT_ESCALATE_S, DEFAULT_RATE_PPS,
+                    MAX_NODES, MAX_TREE_DEPTH, MAX_TREES, MODE_ALL, MODE_DT, MODE_XGB, N_FEATURES,
+                    NS_PER_S, V_NONE)
 
 NODE_FMT = "<qiIIi"  # threshold, feature, left, right, leaf: struct tree_node, 24 B
-# mode, n_xgb_trees, xgb_base_margin, block_ns, escalate_ns, block_after, pad (ids_config, 40 B)
-CONFIG_FMT = "<IIqQQII"
+# mode, n_xgb_trees, xgb_base_margin, block_ns, escalate_ns, block_after, rate_pps, burst, pad
+# (struct ids_config, 48 B)
+CONFIG_FMT = "<IIqQQIIII"
 ROOT_FMT = "<I"
 LEAF_FEATURE = -1
 KEY_FMT = "<I"
@@ -229,7 +231,8 @@ def batch_lines(model: dict[str, Any], pin_dir: str) -> list[str]:
 def config_line(  # pylint: disable=too-many-arguments,too-many-positional-arguments  # one per field
         mode: int, model: dict[str, Any], block_ns: int, pin_dir: str,
         block_after: int = DEFAULT_BLOCK_AFTER,
-        escalate_ns: int = DEFAULT_ESCALATE_S * NS_PER_S) -> str:
+        escalate_ns: int = DEFAULT_ESCALATE_S * NS_PER_S, rate_pps: int = DEFAULT_RATE_PPS,
+        burst: int = DEFAULT_BURST) -> str:
     """Build the batch line for ``config[0]``.
 
     Args:
@@ -239,10 +242,12 @@ def config_line(  # pylint: disable=too-many-arguments,too-many-positional-argum
         pin_dir: Pin directory.
         block_after: Malicious flows from one source within the window that block the source.
         escalate_ns: Escalation window in ns.
+        rate_pps: Stage-0 per-source refill rate in packets per second (0 disables the limiter).
+        burst: Stage-0 bucket size in packets.
 
     Returns:
         The batch line.
     """
     value = struct.pack(CONFIG_FMT, mode, len(model["xgb_roots"]), model["xgb_base_margin"],
-                        block_ns, escalate_ns, block_after, 0)
+                        block_ns, escalate_ns, block_after, rate_pps, burst, 0)
     return _line(pin_dir, "config", 0, value)
