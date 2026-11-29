@@ -22,10 +22,14 @@ if [ ! -f "$CSV" ] || head -c 24 "$CSV" | grep -q '^version https://git-lfs'; th
   {
     echo "$CSV is missing or a git-lfs pointer."
     echo "Install git-lfs, then run from the repo root: git lfs install && git lfs pull"
-    LAB3_CSV="../Lab3/$CSV"
-    if [ -f "$LAB3_CSV" ] && ! head -c 24 "$LAB3_CSV" | grep -q '^version https://git-lfs'; then
-      echo "Alternatively copy the real file: cp $LAB3_CSV $CSV"
-    fi
+    REPO_ROOT=$(cd .. && pwd)
+    for lab in Lab2 Lab3; do
+      SRC="$REPO_ROOT/$lab/$CSV"
+      if [ -f "$SRC" ] && ! head -c 24 "$SRC" | grep -q '^version https://git-lfs'; then
+        echo "Alternatively copy the real file: cp $SRC $REPO_ROOT/Lab4/$CSV"
+        break
+      fi
+    done
   } >&2
   exit 1
 fi

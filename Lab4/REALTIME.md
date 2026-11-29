@@ -175,10 +175,10 @@ User space never classifies or filters. It uses **bpftool only** (every call is 
 4. `bpf_ctl.load`: `bpftool prog loadall <obj> <pin>/progs type xdp pinmaps <pin>/maps`.
 5. `bpf_ctl.batch(kmodel.batch_lines(...))`: one `bpftool batch file` with a line per node and per root, e.g. `map update pinned <pin>/maps/nodes key hex <u32 LE> value hex <24 B>`. Node bytes are `struct.pack("<qiIIi", threshold, feature, left, right, leaf)`; roots are `"<I"`.
 6. `bpf_ctl.batch([config_line(...)])`: `config[0]` = `struct.pack("<IIqQ", mode, n_xgb_trees, xgb_base_margin, block_ns)` with `block_ns = block_s * 10**9`.
-7. `bpf_ctl.detach(iface)` (`bpftool net detach xdpgeneric dev <iface>`, errors ignored): removes any stale program.
+7. `bpf_ctl.detach(iface)` (`bpftool net detach xdpgeneric dev <iface>` and `... xdpdrv dev <iface>`, each error ignored separately): removes any stale program of either mode.
 8. `bpf_ctl.attach(iface, pin, mode)`: **attach is always last**, so the program never runs with an empty model (and an all-zero config means Flowmeter only, no classification, no drops).
 
-If any step raises, `stop()` runs. `stop()` order: detach, unpin, close the lock fd. `__exit__` and SIGINT/SIGTERM (a `threading.Event`) always reach it.
+If any step raises, `stop()` runs. `stop()` order: detach, unpin, attachment check (`bpf_ctl.xdp_attached`; logs a warning if a program is still attached, and a failing check is logged and swallowed), close the lock fd. `__exit__` and SIGINT/SIGTERM (a `threading.Event`) always reach it.
 
 ### 6.2 Poll loop
 

@@ -100,6 +100,21 @@ def test_stop_warns_if_still_attached(env: FakeCtl, monkeypatch: pytest.MonkeyPa
         pass
 
 
+def test_stop_survives_failing_attach_check(env: FakeCtl, monkeypatch: pytest.MonkeyPatch,
+                                            caplog: pytest.LogCaptureFixture) -> None:
+    """A failing attachment check is logged as a warning and the lock is still released."""
+    def boom(_iface: str) -> bool:
+        raise RuntimeError("bpftool gone")
+
+    monkeypatch.setattr(env, "xdp_attached", boom, raising=False)
+    with caplog.at_level("WARNING", logger=agent.LOG.name):
+        with _session():
+            pass
+    assert "could not check XDP state" in caplog.text
+    with _session():  # lock is free again
+        pass
+
+
 def test_second_session_same_iface_fails(env: FakeCtl) -> None:
     """While one session holds the lock, a second start raises RuntimeError."""
     with _session():

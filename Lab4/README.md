@@ -76,7 +76,7 @@ Results (test split, 33,463 flows; `outputs/metrics/`):
 | Decision Tree (depth 6) | 0.9989 | 0.9998 | 0.9983 | 0.9991 | 0.9999 | 4 | 32 |
 | XGBoost (20 trees, depth 4) | 0.9987 | 0.9994 | 0.9984 | 0.9989 | 0.9998 | 11 | 31 |
 
-The kernel C code matches the integer model exactly on 1,024 test vectors; the integer model matches the float model on all 33,463 test rows (100 %). Kernel cost, average ns per packet (`outputs/kernel/timing.json`): untracked packet 18; mid-flow 61 (DT), 82 (XGB), 60 (ALL); classifying packet 120 (DT), 366 (XGB), 542 (ALL). Each value is a single `BPF_PROG_TEST_RUN` average, so it varies by tens of ns between runs. `xdp_ids` is 5,664 B translated, 3,263 B JIT.
+The kernel C code matches the integer model exactly on 1,024 test vectors; the integer model matches the float model on all 33,463 test rows (100 %). Kernel cost, average ns per packet (`outputs/kernel/timing.json`): untracked packet 18; mid-flow 61 (DT), 82 (XGB), 60 (ALL); classifying packet 120 (DT), 366 (XGB), 542 (ALL). Each value is a single `BPF_PROG_TEST_RUN` average, so single runs vary by up to about 200 ns (the ALL classifying packet measured 346 to 542 ns across runs). `xdp_ids` is 5,664 B translated, 3,263 B JIT.
 
 Live normal traffic, 60 s per model: DT, XGB and ALL each classified 118 flows, 0 Malicious, 0 drops. Filter demo with an always-Malicious stub model (no attack tools): 55 drops, 2 blocks in 30 s.
 

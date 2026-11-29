@@ -110,8 +110,11 @@ def test_detach_tries_both_modes(monkeypatch: pytest.MonkeyPatch) -> None:
       "tc": []}], True),
     ([{"xdp": [], "tc": []}], False),
     ([], False),
+    ([{"tc": []}], False),
+    ({"xdp": [{"id": 1}]}, True),
+    (["x"], False),
 ])
-def test_xdp_attached_parses_json(rec: Recorder, payload: list, expected: bool) -> None:
+def test_xdp_attached_parses_json(rec: Recorder, payload: object, expected: bool) -> None:
     """Any entry in the "xdp" list counts as attached; empty or missing means not."""
     rec.result = subprocess.CompletedProcess([], 0, json.dumps(payload), "")
     assert bpf_ctl.xdp_attached("ext0") is expected
