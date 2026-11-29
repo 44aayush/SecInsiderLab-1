@@ -459,7 +459,7 @@ P5 (needs T4.4 dump fixtures) ─▶ P6 (needs P5) ─▶ P7 ─▶ P8 ;  P9 def
 
 ## P8: Reproducibility and code submission (slide 12; code due 2026-12-10)
 
-- [ ] **T8.1 [S] `Lab4/README.md`, `Lab4/run.sh` and the root `README.md`.**
+- [x] **T8.1 [S] `Lab4/README.md`, `Lab4/run.sh` and the root `README.md`.** (root README Lab 4 row, requirements and quick start added 2026-11-29, RV-02)
   - The README covers prerequisites (host xdp-tools install, Docker, uv, git-lfs), one section per task with exact commands, the architecture figure of CLAUDE.md §4.1, the security note (privileged container, `docker` group), and troubleshooting.
   - `run.sh [--quick]` follows the Lab 3 style:
     1. check the CSV / lfs pointer;
@@ -490,6 +490,28 @@ P5 (needs T4.4 dump fixtures) ─▶ P6 (needs P5) ─▶ P7 ─▶ P8 ;  P9 def
 - [ ] **T9.2 [U] Submit by 2026-12-09** (recipients per CLAUDE.md §10).
 - [ ] **T9.3 [S] Presentation for 2026-12-16** (10 + 2 min; each member presents their own task).
 
+## P10: REVIEW.md fix loop (user, 2026-11-29)
+
+The user asked to fix every REVIEW.md issue, commit and push per fix, then re-review until no issue is left. IDs and acceptance criteria are those of REVIEW.md §10; [O] ticks after a task review and the verification run.
+
+- [x] **RV-01** git-lfs rule for the Lab 4 CSV; actionable run.sh message (fresh-clone check after push).
+- [x] **RV-02** spec deck restored (`Lab-4.pptx`); root README Lab 4 row, quick start and requirements.
+- [ ] **RV-03 [U]** install verification log on the authors' VM (needs sudo and the installed xdp-tools).
+- [x] **RV-04** README timings from `outputs/kernel/timing.json`; stale `report/t.txt` and `report/thesis.pdf` removed.
+- [x] **RV-05** detach in both XDP modes; attachment check in `Session.stop`; docker test for native mode.
+- [ ] **RV-06** `script/analysis.py` → `outputs/metrics/analysis.{json,md}`.
+- [ ] **RV-07** kernel robustness tests → `outputs/kernel/robustness.json`.
+- [ ] **RV-08** report revision (≤ 20 pages).
+- [ ] **RV-09 [O]** gate: numbers equal outputs.
+- [ ] **RV-10 [U]** submission (report 2026-12-09, code 2026-12-10, presentation 2026-12-16).
+- [ ] **RV-11** CICFlowMeter-compatible flowmeter (padding rule, FIN/RST closes the record, `results` map).
+- [ ] **RV-12** DT depth grid {2, 3, 4, 6, 8, 10}.
+- [ ] **RV-13 [H]** live false-positive check with a normal 20-byte HTTP/1.0 request.
+- [ ] **RV-14** source block only after k malicious flows; per-5-tuple drop before that.
+- [ ] **RV-15 [H]** timing medians, live per-packet cost, native vs generic.
+- [ ] **RV-16 … RV-20** P2 items (rate limiter, perf events, TC egress handshake check, idle timer, UI CSRF): implemented where feasible, otherwise documented as future work.
+- [ ] **RV-21 [U]** artefact-corrected CICIDS2017: user decision.
+
 ## Review log
 
 | Date | Source | Finding | Outcome |
@@ -501,3 +523,5 @@ P5 (needs T4.4 dump fixtures) ─▶ P6 (needs P5) ─▶ P7 ─▶ P8 ;  P9 def
 | 2026-11-26 | Haiku T8.2 | `run.sh` full exit 0 (73 s); `--quick` failed: `test_kernel_parity` asserted exactly 1,024 vectors (fixture gives 439) | [S] fixed to 1 ≤ n ≤ 1,024; kernel suite 16/16 with `models/` and `models_quick/` |
 | 2026-11-26 | Haiku T5.4 + Opus | Replay 24 (ALL): 84 rows, 12 DDoS→Malicious, 12 BENIGN→Normal, 60 live Normal, client 0 FAIL; replay at start was buried under live rows → [S] spread replay over 0–80 % of the capture; recheck (another capture was already running) showed replay rows interleaved, 6/6 match labels | Done; stack and images torn down |
 | 2026-11-26 | Opus screenshot review (`Lab4/SS/`, 23 files) | Task 1 sections 1–8 and 10 OK; section 9 `xdp-filter poll` empty (output buffered through tee); SS_T3_2–4 missing; SS_T3_1 is ALL with 16 rows and "Idle" status (retake per model before timespan ends); SS_Docker_IDS shows 16 kernel tests (now 18) | Reported to the user; T2.3 open until SS_T1_9 retaken |
+| 2026-11-29 | Opus review (`REVIEW.md`) | Verdict: implementation sound, evaluation needs revision; 21 tasks (RV-01 … RV-21) | P10 fix loop started |
+| 2026-11-29 | Opus task review B1 + Haiku docker run | RV-01/02/04/05 approved (5 minor items folded into a follow-up); kernel 18/18, docker 7/7 incl. native-mode detach | Pushed (`64ca730`) |
