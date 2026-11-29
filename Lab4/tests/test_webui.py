@@ -223,11 +223,16 @@ def test_origin_normalised():
     assert not webui.origin_allowed("http://10.0.0.1:bad", "10.0.0.1", 80)
 
 
-def test_origin_wildcard_bind_uses_host_header():
-    """Bound to 0.0.0.0 the origin must match the request's Host header."""
-    assert webui.origin_allowed("http://a.example:8080", "0.0.0.0", 8080, "a.example:8080")
-    assert not webui.origin_allowed("http://evil.example", "0.0.0.0", 8080, "a.example:8080")
-    assert not webui.origin_allowed("http://a.example:8080", "0.0.0.0", 8080, None)
+def test_origin_wildcard_bind_refuses_every_origin():
+    """Bound to 0.0.0.0 any Origin is refused (a Host-header match would allow DNS rebinding)."""
+    assert not webui.origin_allowed("http://a.example:8080", "0.0.0.0", 8080)
+    assert not webui.origin_allowed("http://0.0.0.0:8080", "0.0.0.0", 8080)
+
+
+def test_origin_explicit_port_zero_is_not_80():
+    """An explicit :0 is port 0, not the default port 80."""
+    assert not webui.origin_allowed("http://10.0.0.1:0", "10.0.0.1", 80)
+    assert webui.origin_allowed("http://10.0.0.1:0", "10.0.0.1", 0)
 
 
 def test_stop_checks_content_type_and_origin(srv):

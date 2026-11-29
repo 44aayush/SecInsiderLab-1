@@ -25,7 +25,7 @@ import replay
 from common import (BPF_OBJ, DEFAULT_BLOCK_AFTER, DEFAULT_BURST, DEFAULT_ESCALATE_S,
                     ETH_MIN_FRAME, FULL_CSV_SHA256, KERNEL_MODEL_PATH, LAB4_DIR, MAX_RATE_PPS,
                     MODE_ALL, MODE_DT, MODE_XGB, N_FEATURES, N_TEST_VECS, NEGATIVE_LABEL, NS_PER_S,
-                    REPLAY_MAX_PAYLOAD, REPLAY_POOL_PATH, RESULTS_MAP, STAT_NAMES,
+                    POSITIVE_LABEL, REPLAY_MAX_PAYLOAD, REPLAY_POOL_PATH, RESULTS_MAP, STAT_NAMES,
                     TEST_VECTORS_PATH)
 from conftest import FIXTURES
 
@@ -76,6 +76,7 @@ needs_full_model = pytest.mark.skipif(
     not _is_full_model(),
     reason="mounted model was not trained on the full CSV (quick mode): its verdicts on the "
            "spoofed flows are not the deployed model's, so the pipeline is tested without them")
+REPLAY_EVIDENCE_FLOWS = 100
 EXPIRY_SLEEP_S = 0.05
 UDP_PKTS_BELOW, UDP_PAYLOAD = 7, 10
 MID_PAYLOAD, FIN_FLAGS = 100, pktbuild.FIN | pktbuild.ACK
@@ -494,6 +495,12 @@ def _expected_blocks(truth: list[dict[str, Any]],
     return {ip for ip, n in bad.items() if n >= DEFAULT_BLOCK_AFTER}
 
 
+def _assert_two_groups_blocked(expected: set[str]) -> None:
+    """With the deployed model the 6 DDoS flows (2 groups of 3) block 2 sources; else no claim."""
+    if _is_full_model():  # only the deployed model's verdicts fix the group count
+        assert len(expected) == 2
+
+
 @pytest.mark.skipif(not (REPLAY_POOL_PATH.exists() and KERNEL_MODEL_PATH.exists()),
                     reason="replay pool or kernel model not built")
 def test_replay_through_xdp_ids(pin: str) -> None:
@@ -504,7 +511,8 @@ def test_replay_through_xdp_ids(pin: str) -> None:
     assert all(ip.startswith("10.99.") and v["classified_ns"] > 0 for (ip, _), v in by_flow.items())
     blocked = {socket.inet_ntoa(k.to_bytes(4, "little")) for k in _blocked(pin)}
     expected = _expected_blocks(truth, by_flow)
-    assert blocked == expected and len(expected) == 2  # 6 DDoS flows = 2 groups of 3
+    assert blocked == expected
+    _assert_two_groups_blocked(expected)
     benign = {t["src_ip"] for t in truth if t["label"] == NEGATIVE_LABEL}
     assert not blocked & benign
     assert _stats(pin)["ST_BLOCKS_ADDED"] == len(expected)
@@ -514,7 +522,7 @@ def test_replay_through_xdp_ids(pin: str) -> None:
                     reason="replay pool or kernel model not built")
 def test_replay_evidence(pin: str) -> None:
     """Replay up to 100 flows and record how many of each label the kernel called Malicious."""
-    truth, by_flow = _replay_flows(pin, 100)
+    truth, by_flow = _replay_flows(pin, REPLAY_EVIDENCE_FLOWS)
     counts: dict[str, dict[str, int]] = {}
     for entry in truth:
         stat = counts.setdefault(entry["label"], {"flows": 0, "malicious": 0})
@@ -526,7 +534,10 @@ def test_replay_evidence(pin: str) -> None:
     EVIDENCE_DIR.mkdir(parents=True, exist_ok=True)
     text = json.dumps({**counts, "sources_blocked": len(blocked)}, indent=1)
     (EVIDENCE_DIR / "replay_summary.json").write_text(text, encoding="utf-8")
-    assert sum(c["flows"] for c in counts.values()) == len(truth)  # a small pool: < 100
+    pool = replay.load_pool()  # each class gives min(half, class size) flows (replay.sample)
+    assert len(truth) == sum(min(REPLAY_EVIDENCE_FLOWS // 2, sum(f["label"] == label for f in pool))
+                             for label in (NEGATIVE_LABEL, POSITIVE_LABEL))
+    assert sum(c["flows"] for c in counts.values()) == len(truth)
 
 
 def _kernel_vector(payloads: list[int], gap_ns: int) -> list[int]:

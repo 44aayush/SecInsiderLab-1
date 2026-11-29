@@ -126,7 +126,7 @@ docker run --rm --privileged -v "$PWD/models:/lab4/models:ro" lab4-ids:latest \
 
 ## Security note
 
-The web UI refuses cross-site requests (RV-20): `POST /api/start` and `/api/stop` need `Content-Type: application/json` (415 otherwise) and, if an `Origin` header is sent, it must be the server's own `http://host:port` (403 otherwise).
+The web UI refuses cross-site requests (RV-20): `POST /api/start` and `/api/stop` need `Content-Type: application/json` (415 otherwise) and, if an `Origin` header is sent, it must be the server's own origin (scheme `http`, the bound host, the bound port; an absent port means 80; 403 otherwise). When bound to `0.0.0.0` (not the supported setup) every request with an `Origin` header is refused.
 
 The IDS container runs `privileged` (it loads BPF programs, mounts bpffs, changes sysctls) and Docker access via the `docker` group is root-equivalent on the host. Use this on a lab VM only. Task 1 never attaches to a real interface.
 

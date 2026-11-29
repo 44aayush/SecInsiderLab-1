@@ -31,7 +31,7 @@ MAX_ROWS = 500
 DEFAULT_PORT = 8080
 JSON_TYPE = "application/json"
 HTTP_DEFAULT_PORT = 80
-WILDCARD_HOST = "0.0.0.0"  # not the supported setup; the Host header stands in for the bound host
+WILDCARD_HOST = "0.0.0.0"  # not the supported setup: every Origin is refused
 FlowKey = tuple[str, int, str, int, str]
 
 
@@ -196,32 +196,30 @@ def _host_port(netloc_or_origin: str) -> tuple[str | None, int] | None:
     """Parse "scheme://host[:port]" or "//host[:port]"; return (host, port) or None if invalid."""
     try:
         parsed = urlsplit(netloc_or_origin)
-        return parsed.hostname, parsed.port or HTTP_DEFAULT_PORT
+        return parsed.hostname, HTTP_DEFAULT_PORT if parsed.port is None else parsed.port
     except ValueError:
         return None
 
 
-def origin_allowed(origin: str, host: str, port: int, host_header: str | None = None) -> bool:
+def origin_allowed(origin: str, host: str, port: int) -> bool:
     """Return True if an Origin header names this server's own page (RV-20).
 
     The origin is parsed and normalised: the scheme must be http, the host must equal the bound
     host and the port must equal the bound port, where an absent port means 80. Bound to 0.0.0.0
-    (not the supported setup) the origin's host:port must instead match the request's Host header.
+    (not the supported setup) every Origin is refused: a Host-header comparison would allow DNS
+    rebinding. Requests without an Origin header (curl, the CLI) are not checked here.
 
     Args:
         origin: The Origin header value.
         host: The bound host.
         port: The bound port.
-        host_header: The request's Host header (used only for the wildcard bind).
 
     Returns:
         True if the origin is the server's own.
     """
     got = _host_port(origin)
-    if got is None or got[0] is None or urlsplit(origin).scheme != "http":
+    if host == WILDCARD_HOST or got is None or got[0] is None or urlsplit(origin).scheme != "http":
         return False
-    if host == WILDCARD_HOST:
-        return bool(host_header) and got == _host_port(f"//{host_header}")
     return got == (host.lower(), port)
 
 
@@ -285,7 +283,7 @@ class Handler(BaseHTTPRequestHandler):
             return HTTPStatus.UNSUPPORTED_MEDIA_TYPE, f"Content-Type must be {JSON_TYPE}"
         origin = self.headers.get("Origin")
         host, port = self.server.server_address[:2]
-        if origin is not None and not origin_allowed(origin, host, port, self.headers.get("Host")):
+        if origin is not None and not origin_allowed(origin, host, port):
             return HTTPStatus.FORBIDDEN, "cross-origin request refused"
         return None
 
