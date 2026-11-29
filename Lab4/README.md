@@ -69,6 +69,12 @@ Flags: `--iface` (default `ext0`), `--model {DT,XGB,ALL}` (default ALL), `--time
 
 ALL runs both models in the kernel; a flow is Malicious only if DT and XGB agree. A Malicious source is blocked for `--block-seconds`. Only IPv4 TCP/UDP is classified; everything else passes. XDP sees ingress only, so only forward-direction features are used.
 
+Evidence tables for the report (shallow-tree baselines, feature ablation, split-seed variance, duplicate share, subgroup recall, operating FPR) are in `outputs/metrics/analysis.md` (and `analysis.json`). Run it after `train.py`; it reads the deployed depths from `models/kernel_model.json`:
+
+```bash
+.venv/bin/python script/analysis.py   # about 10 s on the full CSV
+```
+
 Results (test split, 33,463 flows; `outputs/metrics/`):
 
 | Model | Acc | Prec | Rec | F1 | ROC-AUC | FP | FN |

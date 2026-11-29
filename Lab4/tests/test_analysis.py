@@ -1,0 +1,35 @@
+"""Tests for script/analysis.py."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import numpy as np
+
+import analysis
+import analysis_rows
+import train
+
+KEYS = ("dt_by_depth", "ablation", "seeds", "duplicates", "subgroups", "test_ddos_max_values",
+        "operating", "dt_text")
+
+
+def test_duplicate_share_zero_for_unique_rows() -> None:
+    """Disjoint rows share nothing; one copied row gives 1/n."""
+    train_x = np.arange(20, dtype=float).reshape(10, 2)
+    test_x = train_x + 1000
+    assert analysis_rows.duplicate_share(train_x, test_x) == 0.0
+    test_x[3] = train_x[7]
+    assert analysis_rows.duplicate_share(train_x, test_x) == 1 / 10
+
+
+def test_main_smoke(fixture_csv: Path, tmp_path: Path) -> None:
+    """The analysis runs on the fixture and writes both files with every section."""
+    models = tmp_path / "models"
+    assert train.main(["--csv", str(fixture_csv), "--out", str(tmp_path),
+                       "--models-dir", str(models)]) == 0
+    assert analysis.main(["--csv", str(fixture_csv), "--out", str(tmp_path),
+                          "--models-dir", str(models)]) == 0
+    result = json.loads((tmp_path / "metrics" / "analysis.json").read_text(encoding="utf-8"))
+    assert all(key in result for key in KEYS)
+    assert (tmp_path / "metrics" / "analysis.md").is_file()
