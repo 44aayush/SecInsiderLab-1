@@ -34,14 +34,15 @@ which xdp-loader xdp-filter xdpdump          # expect /usr/local/sbin/...
 If xdp-tools is missing, install it from source (**[SUDO]**; do not also apt-install xdp-tools). Details: `xdp_tools/README.md`.
 
 ```bash
-sudo apt-get install -y make clang libbpf-dev tcpdump python3    # [SUDO]
-cd ~/src/xdp-tools && make && sudo make install && sudo ldconfig  # [SUDO]
+sudo apt-get install -y git clang llvm libelf-dev libpcap-dev zlib1g-dev pkg-config m4 make gcc-multilib tcpdump libbpf-dev python3   # [SUDO]
+[ -d ~/src/xdp-tools ] || git clone --recurse-submodules https://github.com/xdp-project/xdp-tools ~/src/xdp-tools
+cd ~/src/xdp-tools && ./configure && make && sudo make install && sudo ldconfig   # [SUDO for the last two]
 cd -
 ```
 
 ## 3. [SUDO] xdp-tools install verification log
 
-- [ ] Write the log that the report cites in its Task 1 section (it does not exist yet).
+- [ ] Write the install verification log (evidence for the report's Task 1 Installation section).
 
 ```bash
 mkdir -p xdp_tools/logs
@@ -54,8 +55,7 @@ sudo xdp-loader status 2>&1 | tee -a xdp_tools/logs/install_verify.log          
 sudo xdp-loader features lo 2>&1 | tee -a xdp_tools/logs/install_verify.log     # [SUDO]
 ```
 
-Expect: binaries under `/usr/local/sbin`, a libxdp version, no program loaded in `xdp-loader status`. Afterwards the report's "pending" sentence in the chapter "Task 1: xdp-tools", Installation, can be removed (step 9).
-
+Expect: binaries under `/usr/local/sbin`, a libxdp version, no program loaded in `xdp-loader status`.
 ## 4. [SUDO] Task 1 demo and screenshots
 
 - [ ] Run the demo (it uses its own namespace `lab4t1` and a veth pair, never your real interface, and cleans up on exit).
@@ -201,7 +201,7 @@ sudo xdpdump -D                                            # [SUDO] no XDP progr
 ## 8. Hand over the screenshots
 
 - [ ] Copy the PNGs into `Lab4/SS/` with exactly the names above (overwrite the old ones). Names the report uses: SS_T1_1 .. SS_T1_10 (with SS_T1_7_1, SS_T1_7_2), SS_T2_3, SS_T2_5, SS_T3_3, SS_T4_1, SS_T4_2, SS_DOCKER_IDS, SS_K_1 .. SS_K_7. SS_T2_6 is new.
-- [ ] Either share the images with Claude to update the report captions, or do it yourself. Captions that say "taken on 2026-11-26, before the final revision" must be updated, and the "pending" sentence about the install log removed (step 3).
+- [ ] Either share the images with Claude to update the report captions, or do it yourself. Captions that say "taken on 2026-11-26, before the final revision" must be updated.
 
 ## 9. Rebuild the report
 
@@ -210,7 +210,7 @@ sudo xdpdump -D                                            # [SUDO] no XDP progr
 ```bash
 docker run --rm -u $(id -u):$(id -g) -e HOME=/tmp -v "$PWD":/work -w /work/report texlive/texlive:latest latexmk -r latexmkrc_2 thesis.tex
 cp report/thesis.pdf report/G8.Report4.pdf
-pdfinfo report/G8.Report4.pdf | grep Pages     # expect <= 20
+pdfinfo report/G8.Report4.pdf | grep Pages     # expect <= 20 (sudo apt-get install -y poppler-utils if missing)
 ```
 
 ## 10. Commit and push the new evidence
