@@ -509,7 +509,10 @@ The user asked to fix every REVIEW.md issue, commit and push per fix, then re-re
 - [ ] **RV-13 [H]** live false-positive check with a normal 20-byte HTTP/1.0 request.
 - [x] **RV-14** source block only after k malicious flows; per-5-tuple drop before that.
 - [ ] **RV-15 [H]** timing medians, live per-packet cost, native vs generic.
-- [ ] **RV-16 … RV-20** P2 items (rate limiter, perf events, TC egress handshake check, idle timer, UI CSRF): implemented where feasible, otherwise documented as future work.
+- [x] **RV-16** stage-0 per-source token bucket (`rate` map, `--rate-pps`/`--burst`).
+- [x] **RV-20** UI CSRF hardening (415 on non-JSON POSTs, 403 on a foreign Origin).
+- [ ] **RV-17, RV-18, RV-19** perf-event export, TC-egress handshake verification, `bpf_timer` idle sweep: documented as future work (report Discussion, REVIEW.md).
+- [x] **N1–N3** (found in the loop): run.sh without clang, Lab2 LFS rule, e2e skip on an LFS pointer.
 - [ ] **RV-21 [U]** artefact-corrected CICIDS2017: user decision.
 
 ## Review log
