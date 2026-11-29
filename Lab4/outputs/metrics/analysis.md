@@ -72,6 +72,10 @@ DDoS test rows by Fwd Packet Length Max
 
 False blocks per hour = FPR x 118 flows/min x 60; this assumes the live benign traffic follows the dataset's benign distribution.
 
+## Pure-Python evaluator
+
+Median of 5 passes over the first 2000 test rows: 4.925414 us per classification (kmodel.dt_verdict and kmodel.xgb_margin), to compare with the kernel timings in outputs/kernel/timing_stats.json (ns).
+
 ## Deployed-depth DT
 
 ```

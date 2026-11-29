@@ -5,13 +5,15 @@ bpftool JSON: every map element carries a "formatted" dict with the BTF-decoded 
 """
 from __future__ import annotations
 
+import itertools
 import json
 import random
 import socket
+import statistics
 import struct
 import time
 import uuid
-from typing import Any, Iterator
+from typing import Any, Callable, Iterator
 
 import pytest
 
@@ -21,8 +23,8 @@ import pktbuild
 import replay
 from common import (BPF_OBJ, DEFAULT_BLOCK_AFTER, DEFAULT_BURST, DEFAULT_ESCALATE_S,
                     ETH_MIN_FRAME, KERNEL_MODEL_PATH, LAB4_DIR, MAX_RATE_PPS, MODE_ALL, MODE_DT,
-                    MODE_XGB, N_FEATURES, N_TEST_VECS, NEGATIVE_LABEL, NS_PER_S, REPLAY_POOL_PATH,
-                    RESULTS_MAP, STAT_NAMES, TEST_VECTORS_PATH)
+                    MODE_XGB, N_FEATURES, N_TEST_VECS, NEGATIVE_LABEL, NS_PER_S, REPLAY_MAX_PAYLOAD,
+                    REPLAY_POOL_PATH, RESULTS_MAP, STAT_NAMES, TEST_VECTORS_PATH)
 from conftest import FIXTURES
 
 pytestmark = pytest.mark.kernel
@@ -38,7 +40,22 @@ STUB = FIXTURES / "always_malicious.json"
 VECTORS_PATH = TEST_VECTORS_PATH
 EVIDENCE_DIR = LAB4_DIR / "outputs" / "kernel"
 TIMING_REPEAT = 100_000
+TIMING_RUNS = 10  # every timing entry is measured this many times (RV-15)
+TIMING_NET = 100  # timing sources are 10.(TIMING_NET + slot).run.1
+QUARTILES = 4
 NS_PER_MS = 1_000_000
+ROBUSTNESS_PATH = EVIDENCE_DIR / "robustness.json"
+MILLI = 1000  # the mean feature is in milli-bytes
+# RV-07: client profiles by the payload a bare TCP segment measures (padding rule): Linux sends
+# the timestamp option (66-byte frames, 0 B); the 2017 capture had 54-byte frames padded to 60.
+BARE_PAYLOAD = {"linux": 0, "padded": ETH_MIN_FRAME - (14 + pktbuild.IP_HDR + pktbuild.TCP_HDR)}
+SWEEP_SIZES = [*range(0, 65), *range(80, REPLAY_MAX_PAYLOAD + 1, 16)]
+SWEEP_GAPS_NS = {"0.2ms": NS_PER_MS // 5, "1ms": NS_PER_MS, "50ms": 50 * NS_PER_MS}
+ZERO_PACKETS = range(1, 10)
+ZERO_GAPS_NS = {"10us": NS_PER_MS // 100, "1ms": NS_PER_MS, "100ms": 100 * NS_PER_MS,
+                "1s": NS_PER_S, "5s": 5 * NS_PER_S}
+SPOOF_BYTES = 20
+needs_model = pytest.mark.skipif(not KERNEL_MODEL_PATH.exists(), reason="kernel model not built")
 EXPIRY_SLEEP_S = 0.05
 UDP_PKTS_BELOW, UDP_PAYLOAD = 7, 10
 MID_PAYLOAD, FIN_FLAGS = 100, pktbuild.FIN | pktbuild.ACK
@@ -488,41 +505,194 @@ def test_replay_evidence(pin: str) -> None:
     assert sum(c["flows"] for c in counts.values()) == 100
 
 
+def _kernel_vector(payloads: list[int], gap_ns: int) -> list[int]:
+    """Return the CLAUDE.md 5.1 feature vector of a flow with these measured payloads and gap.
+
+    Every packet follows the previous one after gap_ns, so the IAT total is (n - 1) gaps and the
+    IAT mean, max and min are all one gap (0 for a single packet). Units as in the kernel: bytes
+    and counts as they are, the mean in milli-bytes, IATs in ns.
+    """
+    count, total = len(payloads), sum(payloads)
+    gap = gap_ns if count > 1 else 0
+    return [count, total, max(payloads), min(payloads), total * MILLI // count,
+            gap * (count - 1), gap, gap, gap, sum(p > 0 for p in payloads)]
+
+
+def _classify_vectors(pin: str, model: dict[str, Any],
+                      vectors: list[list[int]]) -> list[tuple[int, int]]:
+    """Run classify_test on vectors (in chunks of N_TEST_VECS); return (DT verdict, XGB margin)."""
+    _configure(pin, model, MODE_ALL)
+    out: list[tuple[int, int]] = []
+    for start in range(0, len(vectors), N_TEST_VECS):
+        chunk = vectors[start:start + N_TEST_VECS]
+        lines = [f"map update pinned {pin}/maps/test_vecs key hex {struct.pack('<I', i).hex(' ')} "
+                 f"value hex {struct.pack(f'<{N_FEATURES}q', *x).hex(' ')}"
+                 for i, x in enumerate(chunk)]
+        lines.append(f"map update pinned {pin}/maps/test_idx key hex {bytes(4).hex(' ')} "
+                     f"value hex {bytes(4).hex(' ')}")  # restart the vector counter per chunk
+        bpf_ctl.batch(lines)
+        bpf_ctl.prog_run("classify_test", pin, DUMMY_FRAME, len(chunk))
+        got = [e["formatted"]["value"] for e in bpf_ctl.dump("test_results", pin)][:len(chunk)]
+        out += [(g["dt_verdict"], g["xgb_margin"]) for g in got]
+    return out
+
+
+def _parity_flags(pin: str, model: dict[str, Any],
+                  vectors: list[list[int]]) -> list[dict[str, bool]]:
+    """Assert the kernel equals kmodel on every vector; return the Malicious flags per model."""
+    want = [(kmodel.dt_verdict(model, x), kmodel.xgb_margin(model, x)) for x in vectors]
+    assert _classify_vectors(pin, model, vectors) == want
+    flags = [{"DT": dt == 1, "XGB": kmodel.xgb_verdict(margin) == 1} for dt, margin in want]
+    return [{**f, "ALL": f["DT"] and f["XGB"]} for f in flags]
+
+
+def _record(section: str, data: Any) -> None:
+    """Merge one section into outputs/kernel/robustness.json (sorted keys, indent 1)."""
+    EVIDENCE_DIR.mkdir(parents=True, exist_ok=True)
+    current = (json.loads(ROBUSTNESS_PATH.read_text(encoding="utf-8"))
+               if ROBUSTNESS_PATH.exists() else {})
+    current[section] = data
+    ROBUSTNESS_PATH.write_text(json.dumps(current, indent=1, sort_keys=True), encoding="utf-8")
+
+
+def _http_payloads(profile: str, request: int) -> list[int]:
+    """Measured payloads of SYN, ACK, request, ACK, FIN for a client profile (K1 padding rule)."""
+    bare = BARE_PAYLOAD[profile]
+    return [bare, bare, max(request, bare), bare, bare]
+
+
+@needs_model
+def test_request_size_sweep(pin: str) -> None:
+    """Kernel equals kmodel on 5-packet HTTP-like flows over request sizes, profiles and gaps.
+
+    The Malicious sets per (profile, gap) and model are evidence (M1), not assertions: the
+    ruling is that the tests stay valid when the model changes.
+    """
+    model = kmodel.load(KERNEL_MODEL_PATH)
+    cases = [(profile, gap, size) for profile in BARE_PAYLOAD for gap in SWEEP_GAPS_NS
+             for size in SWEEP_SIZES]
+    vectors = [_kernel_vector(_http_payloads(p, size), SWEEP_GAPS_NS[g]) for p, g, size in cases]
+    sets: dict[str, dict[str, list[int]]] = {
+        f"{p}/{g}": {name: [] for name in ("DT", "XGB", "ALL")} for p, g, _ in cases}
+    for (profile, gap, size), flags in zip(cases, _parity_flags(pin, model, vectors)):
+        for name, malicious in flags.items():
+            if malicious:
+                sets[f"{profile}/{gap}"][name].append(size)
+    _record("request_size_sweep", sets)
+
+
+@needs_model
+def test_zero_payload_flows(pin: str) -> None:
+    """Kernel equals kmodel on flows of bare segments only (1..9 packets, five gaps)."""
+    model = kmodel.load(KERNEL_MODEL_PATH)
+    cases = [(profile, count, gap) for profile in BARE_PAYLOAD for count in ZERO_PACKETS
+             for gap in ZERO_GAPS_NS]
+    vectors = [_kernel_vector([BARE_PAYLOAD[p]] * count, ZERO_GAPS_NS[g]) for p, count, g in cases]
+    malicious: dict[str, list[str]] = {"DT": [], "XGB": [], "ALL": []}
+    for (profile, count, gap), flags in zip(cases, _parity_flags(pin, model, vectors)):
+        for name, on in flags.items():
+            if on:
+                malicious[name].append(f"{profile}/{count}pkts/{gap}")
+    _record("zero_payload_flows", malicious)
+
+
+def _verdict_of(pin: str, sport: int) -> int | None:
+    """Return the stored verdict of the SRC flow with this source port, None if never classified."""
+    for entry in bpf_ctl.dump(RESULTS_MAP, pin):
+        key = entry["formatted"]["key"]
+        if key["saddr"] == _ip_key(SRC) and key["sport"] == sport:
+            return entry["formatted"]["value"]["verdict"]
+    return None
+
+
+@needs_model
+@pytest.mark.parametrize("block_after", [DEFAULT_BLOCK_AFTER, 1])
+def test_spoofed_flows_and_escalation(pin: str, block_after: int) -> None:
+    """One source sends short spoofed flows; it is blocked iff Malicious verdicts >= block_after.
+
+    Each flow is a 20 B request (ACK|PSH) and a FIN|ACK in the "padded" client style. The
+    sequence is recorded; with block_after 1 it documents the pre-RV-14 behaviour.
+    """
+    _configure(pin, kmodel.load(KERNEL_MODEL_PATH), MODE_ALL, block_after=block_after)
+    sequence: list[dict[str, Any]] = []
+    malicious = 0
+    for i in range(block_after + 1):
+        sport = SPORT + i
+        _send(pin, pktbuild.tcp(SRC, DST, sport, DPORT, pktbuild.ACK | pktbuild.PSH, SPOOF_BYTES))
+        _send(pin, pktbuild.tcp(SRC, DST, sport, DPORT, FIN_FLAGS))
+        verdict = _verdict_of(pin, sport)  # None: dropped by the block before it was classified
+        malicious += verdict == 1
+        blocked = _ip_key(SRC) in _blocked(pin)
+        sequence.append({"flow": i + 1, "sport": sport, "verdict": verdict, "blocked": blocked})
+        assert blocked == (malicious >= block_after), sequence
+    _record(f"spoofed_flows_block_after_{block_after}", sequence)
+
+
 def _avg_ns(pin: str, frame: bytes) -> int:
     """Average ns per run of xdp_ids on one frame (TIMING_REPEAT runs)."""
     return bpf_ctl.prog_run("xdp_ids", pin, frame, TIMING_REPEAT)[1]
 
 
-def _timing(pin: str, model: dict[str, Any]) -> dict[str, int]:
-    """Time mid-flow, classifying-FIN and not-tracked packets, each on a fresh source.
+def _src(slot: int, run: int) -> str:
+    """Return the source of timing entry slot, run: every measurement gets its own."""
+    return f"10.{TIMING_NET + slot}.{run}.1"
+
+
+def _mid_frame(src: str) -> bytes:
+    """A mid-flow PSH/ACK data packet from src."""
+    return pktbuild.tcp(src, DST, SPORT, DPORT, pktbuild.PSH | pktbuild.ACK, MID_PAYLOAD)
+
+
+def _fin_frame(src: str) -> bytes:
+    """A bare FIN/ACK from src (classifies a fresh one-packet flow)."""
+    return pktbuild.tcp(src, DST, SPORT, DPORT, FIN_FLAGS)
+
+
+def _runs(pin: str, slot: int, build: Callable[[str], bytes]) -> list[int]:
+    """Measure one entry TIMING_RUNS times, each run on a fresh source."""
+    return [_avg_ns(pin, build(_src(slot, run))) for run in range(TIMING_RUNS)]
+
+
+def _assert_fin_normal(pin: str, slot: int) -> None:
+    """Every run's FIN must have classified (Normal), else the number measures something else."""
+    for run in range(TIMING_RUNS):
+        src = _src(slot, run)
+        (res,) = _results(pin, src)
+        assert res["classified_ns"] > 0 and res["verdict"] == 0
+        assert _ip_key(src) not in _blocked(pin)
+
+
+def _timing(pin: str, model: dict[str, Any]) -> dict[str, list[int]]:
+    """Time mid-flow, classifying-FIN and not-tracked packets TIMING_RUNS times each.
 
     A reused source would already be blocked by the earlier stub run and the packet would be
     dropped before the flowmeter (the 46 ns bug), so every measurement gets its own source.
     """
-    timing: dict[str, int] = {}
-    for i, (mode_name, mode) in enumerate((("DT", MODE_DT), ("XGB", MODE_XGB), ("ALL", MODE_ALL))):
+    timing: dict[str, list[int]] = {}
+    slots = itertools.count()
+    for mode_name, mode in (("DT", MODE_DT), ("XGB", MODE_XGB), ("ALL", MODE_ALL)):
         _configure(pin, model, mode)
-        src_mid, src_fin = f"10.1.{i}.1", f"10.1.{i}.2"
-        timing[f"mid_flow_{mode_name}"] = _avg_ns(
-            pin, pktbuild.tcp(src_mid, DST, SPORT, DPORT, pktbuild.PSH | pktbuild.ACK, MID_PAYLOAD))
+        timing[f"mid_flow_{mode_name}"] = _runs(pin, next(slots), _mid_frame)
         if mode == MODE_DT:  # the limiter adds one map lookup and update to every tracked packet
             _configure(pin, model, mode, rate_pps=MAX_RATE_PPS, burst=MAX_RATE_PPS)
-            timing["mid_flow_DT_rate_limiter"] = _avg_ns(pin, pktbuild.tcp(
-                f"10.1.{i}.3", DST, SPORT, DPORT, pktbuild.PSH | pktbuild.ACK, MID_PAYLOAD))
+            timing["mid_flow_DT_rate_limiter"] = _runs(pin, next(slots), _mid_frame)
             _configure(pin, model, mode)
-        timing[f"classify_fin_{mode_name}"] = _avg_ns(
-            pin, pktbuild.tcp(src_fin, DST, SPORT, DPORT, FIN_FLAGS))
-        # The FIN path must have classified (Normal), otherwise the number measures something else.
-        fin_res = _results(pin, src_fin)
-        assert len(fin_res) == 1
-        assert fin_res[0]["classified_ns"] > 0 and fin_res[0]["verdict"] == 0
-        assert not {_ip_key(src_mid), _ip_key(src_fin)} & set(_blocked(pin))
-    timing["not_tracked"] = _avg_ns(pin, pktbuild.arp())
+        fin_slot = next(slots)
+        timing[f"classify_fin_{mode_name}"] = _runs(pin, fin_slot, _fin_frame)
+        _assert_fin_normal(pin, fin_slot)
+    timing["not_tracked"] = [_avg_ns(pin, pktbuild.arp()) for _ in range(TIMING_RUNS)]
     return timing
 
 
+def _summary(runs: list[int]) -> dict[str, Any]:
+    """Median, inclusive quartiles, extremes and the samples of one timing entry."""
+    q1, _, q3 = statistics.quantiles(runs, n=QUARTILES, method="inclusive")
+    return {"median": statistics.median(runs), "q1": q1, "q3": q3, "min": min(runs),
+            "max": max(runs), "runs": len(runs), "samples": runs}
+
+
 def test_record_evidence(pin: str) -> None:
-    """Write timing, program sizes and raw map dumps to outputs/kernel/."""
+    """Write timing statistics, program sizes and raw map dumps to outputs/kernel/."""
     EVIDENCE_DIR.mkdir(parents=True, exist_ok=True)
     _configure(pin, NORMAL, MODE_DT)
     _fin_flow(pin)
@@ -542,6 +712,9 @@ def test_record_evidence(pin: str) -> None:
     sizes = {k: size[k] for k in ("bytes_xlated", "bytes_jited")}
     (EVIDENCE_DIR / "prog_sizes.json").write_text(json.dumps(sizes, indent=1), encoding="utf-8")
     model = kmodel.load(KERNEL_MODEL_PATH) if KERNEL_MODEL_PATH.exists() else NORMAL
-    timing = _timing(pin, model)
+    stats = {k: _summary(v) for k, v in _timing(pin, model).items()}
+    (EVIDENCE_DIR / "timing_stats.json").write_text(
+        json.dumps(stats, indent=1, sort_keys=True), encoding="utf-8")
+    timing = {k: round(v["median"]) for k, v in stats.items()}  # medians, for older readers
     (EVIDENCE_DIR / "timing.json").write_text(json.dumps(timing, indent=1), encoding="utf-8")
     assert all(v > 0 for v in timing.values())

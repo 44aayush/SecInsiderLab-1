@@ -86,7 +86,7 @@ Results (test split, 33,463 flows; `outputs/metrics/`):
 
 The depth rule (smallest depth within 0.0005 validation F1 of the best, `outputs/metrics/depth_selection.json`) now chooses a depth-3 Decision Tree (9 nodes; the kernel model has 349 nodes in total with the 340-node XGBoost): its validation F1 is 0.99867 against 0.99914 for depth 8. The price is a higher false-positive rate on the test split, 15 FP of 14,261 benign flows (0.105 %) against 4 FP (0.028 %) for depth 6 (`outputs/metrics/analysis.md`); the integer DT ROC-AUC is 0.9985 because the kernel DT outputs hard classes.
 
-The kernel C code matches the integer model exactly on 1,024 test vectors; the integer model matches the float model on all 33,463 test rows (100 %). Kernel cost, average ns per packet (`outputs/kernel/timing.json`): untracked packet 6; mid-flow 55 (DT), 56 (XGB), 52 (ALL); classifying packet 252 (DT), 390 (XGB), 395 (ALL). Each value is a single `BPF_PROG_TEST_RUN` average, so single runs vary by up to about 200 ns (the ALL classifying packet measured 346 to 542 ns across earlier runs). `xdp_ids` is 6,024 B translated, 3,490 B JIT.
+The kernel C code matches the integer model exactly on 1,024 test vectors; the integer model matches the float model on all 33,463 test rows (100 %). Kernel cost, median ns per packet over 10 runs of 100,000 repeats, with the quartile range [q1–q3] (`outputs/kernel/timing_stats.json`; `timing.json` holds the medians): untracked packet 6 [6–6.8]; mid-flow 52.5 [52–53.8] (DT), 52 [52–52.8] (XGB), 51 [51–51.8] (ALL), 58.5 [57.3–59] (DT with the stage-0 rate limiter on); classifying packet 208 [207.3–209] (DT), 408.5 [400.3–426.5] (XGB), 399 [398–405.5] (ALL). The pure-Python integer evaluator needs about 4.9 us per classification (`python_eval_us` in `outputs/metrics/analysis.json`). `xdp_ids` is 6,656 B translated, 3,874 B JIT. Robustness evidence (request-size sweep, zero-payload flows, spoofed flows against escalation; kernel equals the Python twin) is in `outputs/kernel/robustness.json`.
 
 Live normal traffic, 60 s per model: DT, XGB and ALL each classified 118 flows, 0 Malicious, 0 drops. Filter demo with an always-Malicious stub model (no attack tools, `--block-after 1`): 55 drops, 2 blocks in 30 s (measured before RV-14, when this was the only behaviour).
 
@@ -134,6 +134,7 @@ The IDS container runs `privileged` (it loads BPF programs, mounts bpffs, change
 
 - `git lfs pull` if `run.sh` reports a git-lfs pointer.
 - `ip -br addr` in the ids container shows `eth0/eth1/eth2` instead of `mgmt0/ext0/int0`: Docker Engine is older than 28.1.
+- Open the UI at the address it binds, `http://172.28.0.2:8080`; another host name (for example `localhost`) makes the POSTs fail with 403 (Origin rule).
 - Subnets 172.28.0-2.0/24 collide with an existing network: check `docker network ls` and `docker network rm` the stale one.
 - Output files owned by root: run through `run.sh` (exports `LAB4_UID`/`LAB4_GID`) or `chown` them.
 - Partial flows (fewer than 8 packets and no FIN/RST) are never classified: a documented limitation.

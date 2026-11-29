@@ -81,9 +81,9 @@ def test_unclassified_flows_excluded() -> None:
 
 
 def test_parse_stats_sums_cpus() -> None:
-    """Per-CPU values are summed and named; the fixture has 2 packets on cpu 0 and 2 on cpu 3."""
+    """Per-CPU values are summed and named; the fixture is the real 8-counter capture."""
     stats = flowview.parse_stats(_load("stats_dump.json"))
     assert list(stats) == list(STAT_NAMES)
-    assert (stats["ST_PKTS"], stats["ST_PASS"], stats["ST_DROP"]) == (4, 4, 0)
+    assert (stats["ST_PKTS"], stats["ST_PASS"], stats["ST_DROP"]) == (5, 5, 0)
     assert stats["ST_FLOWS_CLASSIFIED"] == 1
-    assert stats["ST_RATE_LIMITED"] == 0  # counters the dump does not carry stay 0 (RV-16)
+    assert stats["ST_RATE_LIMITED"] == 0  # all eight counters are present in the capture

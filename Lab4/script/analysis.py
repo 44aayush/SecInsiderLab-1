@@ -123,6 +123,11 @@ def render(res: dict[str, Any], rate: int) -> str:
             [[m, v["fpr"], v["false_blocks_per_hour"]] for m, v in res["operating"].items()]),
         f"False blocks per hour = FPR x {rate} flows/min x 60; this assumes the live benign "
         "traffic follows the dataset's benign distribution.\n",
+        "## Pure-Python evaluator\n",
+        f"Median of {ar.EVAL_PASSES} passes over the first {ar.EVAL_ROWS} test rows: "
+        f"{res['python_eval_us']} us per classification (kmodel.dt_verdict and "
+        "kmodel.xgb_margin), to compare with the kernel timings in outputs/kernel/timing_stats.json "
+        "(ns).\n",
         "## Deployed-depth DT\n", "```\n" + res["dt_text"] + "```\n"]
     return "\n".join(parts)
 
@@ -154,6 +159,7 @@ def main(argv: list[str] | None = None) -> int:
            "seeds": st.seed_variance(splits, depths), "duplicates": ar.duplicates(splits),
            **ar.subgroups(splits, verdicts),
            "operating": ar.operating(splits, verdicts, args.live_flows_per_min),
+           "python_eval_us": ar.python_eval_us(kdict, splits.x_test),
            "dt_text": export_text(tree, feature_names=splits.feature_names)}
     res = plain(res)
     metrics = args.out / "metrics"

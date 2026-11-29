@@ -194,7 +194,7 @@ Expect under `xdp:` the line `ext0(3) generic id 611` (the id differs per run).
 # SS_K_2: the verified, JIT-compiled kernel program
 docker compose exec ids bpftool prog show name xdp_ids
 ```
-Expect `611: xdp  name xdp_ids … xlated 6080B  jited 3507B` (sizes after RV-14; they change with every program change).
+Expect `611: xdp  name xdp_ids … xlated 6656B  jited 3874B` (sizes after RV-14; they change with every program change).
 
 ```bash
 # SS_K_3: the model and config live in kernel maps (one command, paste in Terminal B while A runs)

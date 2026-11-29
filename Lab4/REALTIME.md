@@ -199,7 +199,7 @@ If any step raises, `stop()` runs. `stop()` order: detach, unpin, attachment che
 - stdout: one JSON line per **new or changed** flow (change = a different `(result, models)` pair; `pkts` changes are not reported).
 - `outputs/realtime/<YYYYmmdd-HHMMSS>_<iface>_<model>.jsonl`: the same lines.
 - `..._replay.json` (only with `--replay N`): the ground truth of the replayed flows (`src_ip`, `sport`, `label`, `retvals`; section 7.4).
-- `..._summary.json`: `iface`, `model`, `timespan_s`, `started`, `ended`, `stats` (the 7 counters), `flows_classified`, `flows_malicious`. `run.log` in the same folder. Files are `chown`ed to `LAB4_UID`/`LAB4_GID` when set (the container writes as root).
+- `..._summary.json`: `iface`, `model`, `timespan_s`, `started`, `ended`, `stats` (the 8 counters), `flows_classified`, `flows_malicious`. `run.log` in the same folder. Files are `chown`ed to `LAB4_UID`/`LAB4_GID` when set (the container writes as root).
 - Exit code 0 on success, 1 if the capture could not start or failed.
 
 ### 6.4 UI API (`webui.py`, stdlib `ThreadingHTTPServer`, one capture at a time)
@@ -355,17 +355,17 @@ docker compose down
 
 **Models** (test split, 33,463 rows): DT depth 6: F1 0.9991 (FP 4, FN 32); XGB 20 trees depth 4: F1 0.9989 (FP 11, FN 31). Depth selection on validation F1 with tolerance 0.0005. Integer models give identical confusion matrices; parity 100 % on 33,463 rows, max margin error 4.5e-5. Fwd Packet Length Max and Total Length of Fwd Packets carry about 99 % of the importance, so the kernel model is essentially a payload-size rule.
 
-**Program** (verifier-accepted, `xdp_ids` and `classify_test`): 5,664 B xlated, 3,263 B JIT.
+**Program** (verifier-accepted, `xdp_ids` and `classify_test`): 6,656 B xlated, 3,874 B JIT.
 
-**Time per packet** (`BPF_PROG_TEST_RUN`, 100,000 repeats, average ns; program time only, not driver or skb cost):
+**Time per packet** (`BPF_PROG_TEST_RUN`, 100,000 repeats, median of 10 runs, ns; quartiles in `outputs/kernel/timing_stats.json`; program time only, not driver or skb cost):
 
 | Packet | DT | XGB | ALL |
 |---|---:|---:|---:|
-| not tracked | 11 | 11 | 11 |
-| mid-flow | 84 | 69 | 65 |
-| classifying (FIN) | 92 | 377 | 384 |
+| not tracked | 6 | 6 | 6 |
+| mid-flow | 52 | 52 | 51 |
+| classifying (FIN) | 208 | 408 | 399 |
 
-**Kernel tests:** 16/16 pass, including exact parity on 1,024 test vectors. **Docker tests:** 6/6 pass. `task4_check.sh`: all PASS (ping by name and IP, HTTP to nginx and apache).
+**Kernel tests:** 37/37 pass, including exact parity on 1,024 test vectors. **Docker tests:** 6/6 pass. `task4_check.sh`: all PASS (ping by name and IP, HTTP to nginx and apache).
 
 **Live runs** (normal traffic, 60 s per model on `ext0`): DT, XGB and ALL each classified 118 flows (5 to 7 packets each, at FIN); 0 Malicious, 0 drops; client 138 / 138 / 140 OK, 0 FAIL. **Filter demo** (`always_malicious.json`, DT, block 20 s, 30 s run): 55 drops, 2 blocks (re-blocked after the 20 s expiry); the client timed out during each block and recovered in between. **UI API:** a 20 s ALL capture gave 41 classifications, all Normal. No XDP program was left on `ext0` after the runs.
 

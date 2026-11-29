@@ -14,7 +14,7 @@ import analysis_stats
 import train
 
 KEYS = ("dt_by_depth", "ablation", "seeds", "duplicates", "subgroups", "test_ddos_max_values",
-        "operating", "dt_text")
+        "operating", "python_eval_us", "dt_text")
 
 
 def test_duplicate_share_zero_for_unique_rows() -> None:
@@ -52,3 +52,10 @@ def test_main_smoke(fixture_csv: Path, tmp_path: Path) -> None:
     result = json.loads((tmp_path / "metrics" / "analysis.json").read_text(encoding="utf-8"))
     assert all(key in result for key in KEYS)
     assert (tmp_path / "metrics" / "analysis.md").is_file()
+
+
+def test_python_eval_us_is_positive() -> None:
+    """The evaluator timing is a positive number of microseconds on a one-leaf model."""
+    leaf = {"nodes": [[-1, 0, 0, 0, 0]], "dt_root": 0, "xgb_roots": [0], "xgb_base_margin": 0}
+    x_test = np.ones((5, 10))
+    assert analysis_rows.python_eval_us(leaf, x_test) > 0

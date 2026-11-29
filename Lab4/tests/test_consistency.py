@@ -94,3 +94,13 @@ def test_kernel_features_match_header() -> None:
     """Feature count and scales (CLAUDE.md 5.1)."""
     assert len(common.KERNEL_FEATURES) == parse_defines()["N_FEATURES"]
     assert [s for _, s in common.KERNEL_FEATURES] == [1, 1, 1, 1, 1000, 1000, 1000, 1000, 1000, 1]
+
+
+def test_replay_never_hits_default_limiter() -> None:
+    """Replay packets per source stay within the default burst (RV-16).
+
+    Bound 1: half of MAX_REPLAY flows are DDoS and, in the worst case, all of them come from one
+    source. Bound 2: DDoS flows share a source in groups of DEFAULT_BLOCK_AFTER.
+    """
+    assert common.MAX_REPLAY // 2 * common.REPLAY_MAX_PKTS <= common.DEFAULT_BURST
+    assert common.DEFAULT_BLOCK_AFTER * common.REPLAY_MAX_PKTS <= common.DEFAULT_BURST

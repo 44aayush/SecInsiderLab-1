@@ -410,7 +410,8 @@ static __always_inline int rate_limited(const struct ids_config *cfg, __u32 sadd
 		tokens = rs->tokens + elapsed * cfg->rate_pps;
 	if (tokens > cap)
 		tokens = cap;
-	rs->last_ns = now;
+	if (now > rs->last_ns) /* only move forward: CPU clocks may disagree */
+		rs->last_ns = now;
 	if (tokens < NANO_TOKENS) { /* empty: keep the partial refill, drop the packet */
 		rs->tokens = tokens;
 		return 1;

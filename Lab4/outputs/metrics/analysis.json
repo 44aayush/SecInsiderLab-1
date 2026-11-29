@@ -269,5 +269,6 @@
       "false_blocks_per_hour": 4.964589
     }
   },
+  "python_eval_us": 4.925414,
   "dt_text": "|--- Fwd Packet Length Max <= 21.00\n|   |--- Total Length of Fwd Packets <= 19.00\n|   |   |--- Total Length of Fwd Packets <= 16.00\n|   |   |   |--- class: 0\n|   |   |--- Total Length of Fwd Packets >  16.00\n|   |   |   |--- class: 0\n|   |--- Total Length of Fwd Packets >  19.00\n|   |   |--- Fwd IAT Min <= 232249.00\n|   |   |   |--- class: 1\n|   |   |--- Fwd IAT Min >  232249.00\n|   |   |   |--- class: 0\n|--- Fwd Packet Length Max >  21.00\n|   |--- class: 0\n"
 }

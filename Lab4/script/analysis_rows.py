@@ -1,6 +1,8 @@
 """Duplicate, subgroup and operating-point tables of the deployed integer model (host only)."""
 from __future__ import annotations
 
+import statistics
+import time
 from pathlib import Path
 from typing import Any
 
@@ -13,6 +15,9 @@ import kmodel
 import preprocess as pp
 
 FWD_MAX_COL = 2
+EVAL_ROWS = 2000  # rows timed by python_eval_us
+EVAL_PASSES = 5
+US_PER_S = 1_000_000
 SUBGROUP_VALUES = (20, 6)
 BENIGN_SUBGROUP_VALUE = 6
 MINUTES_PER_HOUR = 60
@@ -153,3 +158,27 @@ def load_kernel(models_dir: Path) -> dict[str, Any]:
         Kernel model dict.
     """
     return kmodel.load(models_dir / common.KERNEL_MODEL_PATH.name)
+
+
+def python_eval_us(kdict: dict[str, Any], x_test: np.ndarray) -> float:
+    """Median time of the pure-Python integer evaluator per classification, in microseconds.
+
+    One classification is kmodel.dt_verdict plus kmodel.xgb_margin on one row. The first
+    EVAL_ROWS test rows are timed in EVAL_PASSES passes; the median pass is reported (RV-15).
+
+    Args:
+        kdict: Kernel model.
+        x_test: Raw float test features.
+
+    Returns:
+        Microseconds per classification.
+    """
+    rows = em.to_int_features(x_test[:EVAL_ROWS]).tolist()
+    passes = []
+    for _ in range(EVAL_PASSES):
+        start = time.perf_counter()
+        for row in rows:
+            kmodel.dt_verdict(kdict, row)
+            kmodel.xgb_margin(kdict, row)
+        passes.append((time.perf_counter() - start) / len(rows) * US_PER_S)
+    return statistics.median(passes)
