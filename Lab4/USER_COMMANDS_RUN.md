@@ -255,3 +255,16 @@ sudo xdpdump -D                      # [SUDO] no XDP program on any interface
 ```
 
 `.venv/`, `models/` and `outputs/` stay on disk. To go back to a fully clean state: `rm -rf .venv models_quick outputs_quick` (keep `models/` and `outputs/`, the report and deck reuse them).
+
+## 9. Retakes after the 2026-11-29 changes
+
+The screenshots in `SS/` were taken on 2026-11-26, before the RV changes. The report keeps them as illustrations and says so in the captions. For a fully consistent report, retake these (same file names, same commands as in the sections above):
+
+| File | Command | What changes |
+|---|---|---|
+| `SS_T1_9` | `sudo bash xdp_tools/task1_demo.sh 2>&1 \| tee xdp_tools/logs/task1_demo.log` (section 9 of the script) | `xdp-filter poll` now runs with the source-IP rule active and a ping running: non-zero `XDP_DROP` rate |
+| `SS_K_2` | `bpftool prog show name xdp_ids` (section 7) | program size (6,656 B translated / 3,874 B JIT on the verification host, `outputs/kernel/prog_sizes.json`) |
+| `SS_K_3`, `SS_K_4`, `SS_K_5`, `SS_K_6` | the section 7 `bpftool` map dumps during `agent.py --replay 60` | DT is depth 3 (9 nodes), 48-byte `config`, new maps `results`, `src_score`, `rate`; counters include `ST_RATE_LIMITED`; source blocks need `block_after` malicious flows |
+| `SS_T3_3` | UI with `ALL` (section 6) | counters of the current program |
+| `SS_DOCKER_IDS` | kernel tests in the IDS image (section 3) | 39 tests pass (was 18) |
+| `SS_T2_3` | `agent.py --model ALL` (section 5) | optional: current output |
