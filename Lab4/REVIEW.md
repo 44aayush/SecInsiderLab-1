@@ -727,6 +727,9 @@ The report now states what the model has learned and where it fails, with eviden
 
 ### 12.5 Remaining actions for the group (cannot be done by an agent on this host)
 
+The step-by-step checklist with all commands is `Lab4/USER.md`. Since this review, the report no longer mentions any Markdown file or review task ID (the reproduction appendix lists the commands), and the Abstract starts on its own page (still 20 pages).
+
+
 1. **RV-03:** on the authors' VM, run the install-verification commands of §10.2, which write `xdp_tools/logs/install_verify.log`. Then remove the "pending" sentence from report §2.1 (chapter "Task 1: xdp-tools", Installation).
 2. **Re-run Task 1 and retake the screenshots.**
    - Task 1 needs sudo: `sudo bash xdp_tools/task1_demo.sh 2>&1 | tee xdp_tools/logs/task1_demo.log`. It now runs `xdp-filter poll` with an active rule.
@@ -738,7 +741,7 @@ The report now states what the model has learned and where it fails, with eviden
 
 ### 12.6 Decisions taken during the loop on the user's behalf
 
-Each is recorded in the git-ignored ledger `.superpowers/sdd/REVIEW/progress.md`, with what it costs if wrong:
+Each was recorded, with what it costs if wrong, in the loop's working ledger (deleted in the final clean-up; the list below is the record):
 
 - The "needs approval" items RV-11 (Option A), RV-12 and RV-14 were treated as approved by the user's instruction to fix all issues.
 - RV-11 added a `results` map (the UI reads verdicts from it), and replay frames carry the TCP timestamp option so replayed payloads stay exact.
