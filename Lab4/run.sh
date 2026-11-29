@@ -19,7 +19,14 @@ export LAB4_UID LAB4_GID
 
 CSV=Friday-WorkingHours-Afternoon-DDos.csv
 if [ ! -f "$CSV" ] || head -c 24 "$CSV" | grep -q '^version https://git-lfs'; then
-  echo "$CSV is missing or a git-lfs pointer; run: git lfs pull" >&2
+  {
+    echo "$CSV is missing or a git-lfs pointer."
+    echo "Install git-lfs, then run from the repo root: git lfs install && git lfs pull"
+    LAB3_CSV="../Lab3/$CSV"
+    if [ -f "$LAB3_CSV" ] && ! head -c 24 "$LAB3_CSV" | grep -q '^version https://git-lfs'; then
+      echo "Alternatively copy the real file: cp $LAB3_CSV $CSV"
+    fi
+  } >&2
   exit 1
 fi
 
