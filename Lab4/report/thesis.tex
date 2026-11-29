@@ -206,7 +206,8 @@ footheight=14pt,
 	
 	\tableofcontents
 	
-	% -- ABSTRACT
+	% -- ABSTRACT (always on a new page)
+	\clearpage
 	\input{includes/abstract}
 	
 	% -- Acknowledgements (optional, left out)
@@ -230,6 +231,9 @@ footheight=14pt,
 	\input{chapters/discussion}
 	\input{chapters/conclusion}
 	
+	% -- Bibliography
+	\printbibliography
+	
 	\begin{appendices}
 		\input{chapters/appendix}
 	\end{appendices}
@@ -242,11 +246,6 @@ footheight=14pt,
 	
 	
 	%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
-	\backmatter
-	
-	% -- Bibliography
-	\printbibliography
-	
 	% -- Eidesstattliche Erklärung (= Affadavit)
 	\clearpage
 	\input{includes/eidesstattlicheErklaerung}
