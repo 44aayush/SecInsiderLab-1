@@ -148,7 +148,7 @@ Trees live in the `nodes` ARRAY map (`MAX_NODES = 8192`, 24 B `struct tree_node 
 - Final verdict: DT mode returns the DT verdict, XGB mode the XGB verdict, **ALL is Malicious only if DT and XGB both say Malicious** (AND, design decision O6).
 - **Fail-open:** missing config or map entries, a bad feature index, an exhausted walk bound, an LRU race: all return `XDP_PASS` or leaf 0 (Normal).
 
-The model comes from `models/kernel_model.json` (format 1: 10 feature names, `scales`, `nodes` as `[feature, threshold, left, right, leaf]` with absolute indices, `dt_root`, `xgb_roots`, `xgb_base_margin`, `meta`). The selected depths are DT 6 and XGB 4 (20 trees), 387 nodes in total (CLAUDE.md 3.4). `kmodel.validate` rejects more than `MAX_NODES` nodes, more than `MAX_TREES + 1` roots, depth above `MAX_TREE_DEPTH`, bad feature or child indices, before anything is written to the kernel.
+The model comes from `models/kernel_model.json` (format 1: 10 feature names, `scales`, `nodes` as `[feature, threshold, left, right, leaf]` with absolute indices, `dt_root`, `xgb_roots`, `xgb_base_margin`, `meta`). The selected depths are DT 3 and XGB 4 (20 trees), 349 nodes in total (`meta` of `kernel_model.json`). `kmodel.validate` rejects more than `MAX_NODES` nodes, more than `MAX_TREES + 1` roots, depth above `MAX_TREE_DEPTH`, bad feature or child indices, before anything is written to the kernel.
 
 ---
 
@@ -353,19 +353,19 @@ docker compose down
 
 ## 9. Measured numbers (CLAUDE.md 3.4 to 3.6 only)
 
-**Models** (test split, 33,463 rows): DT depth 6: F1 0.9991 (FP 4, FN 32); XGB 20 trees depth 4: F1 0.9989 (FP 11, FN 31). Depth selection on validation F1 with tolerance 0.0005. Integer models give identical confusion matrices; parity 100 % on 33,463 rows, max margin error 4.5e-5. Fwd Packet Length Max and Total Length of Fwd Packets carry about 99 % of the importance, so the kernel model is essentially a payload-size rule.
+**Models** (test split, 33,463 rows): DT depth 3: F1 0.9986 (FP 15, FN 38); XGB 20 trees depth 4: F1 0.9989 (FP 11, FN 31) (`outputs/metrics/comparison_test.md`). Depth selection on validation F1 with tolerance 0.0005. Integer models give identical confusion matrices; parity 100 % on 33,463 rows, max margin error 4.5e-5. Fwd Packet Length Max and Total Length of Fwd Packets carry about 99 % of the importance, so the kernel model is essentially a payload-size rule.
 
 **Program** (verifier-accepted, `xdp_ids` and `classify_test`): 6,656 B xlated, 3,874 B JIT.
 
-**Time per packet** (`BPF_PROG_TEST_RUN`, 100,000 repeats, median of 10 runs, ns; quartiles in `outputs/kernel/timing_stats.json`; program time only, not driver or skb cost):
+**Time per packet** (`BPF_PROG_TEST_RUN`, 100,000 repeats, median of 10 runs rounded half up, ns; quartiles in `outputs/kernel/timing_stats.json`; program time only, not driver or skb cost):
 
 | Packet | DT | XGB | ALL |
 |---|---:|---:|---:|
 | not tracked | 6 | 6 | 6 |
-| mid-flow | 52 | 52 | 51 |
-| classifying (FIN) | 208 | 408 | 399 |
+| mid-flow | 53 | 53 | 53 |
+| classifying (FIN) | 208 | 385 | 402 |
 
-**Kernel tests:** 37/37 pass, including exact parity on 1,024 test vectors. **Docker tests:** 6/6 pass. `task4_check.sh`: all PASS (ping by name and IP, HTTP to nginx and apache).
+**Kernel tests:** 39/39 pass, including exact parity on 1,024 test vectors. **Docker tests:** 6/6 pass. `task4_check.sh`: all PASS (ping by name and IP, HTTP to nginx and apache).
 
 **Live runs** (normal traffic, 60 s per model on `ext0`): DT, XGB and ALL each classified 118 flows (5 to 7 packets each, at FIN); 0 Malicious, 0 drops; client 138 / 138 / 140 OK, 0 FAIL. **Filter demo** (`always_malicious.json`, DT, block 20 s, 30 s run): 55 drops, 2 blocks (re-blocked after the 20 s expiry); the client timed out during each block and recovered in between. **UI API:** a 20 s ALL capture gave 41 classifications, all Normal. No XDP program was left on `ext0` after the runs.
 

@@ -1,4 +1,8 @@
 {
+ "notes": {
+  "request_size_sweep": "Feature vectors built from the CLAUDE.md 5.1 formulas are fed to classify_test: they bypass the flowmeter, so this shows what the model decides, not what the flowmeter measures. The spoofed-flow sections are the end-to-end path (xdp_ids).",
+  "zero_payload_flows": "Feature vectors built from the CLAUDE.md 5.1 formulas are fed to classify_test: they bypass the flowmeter, so this shows what the model decides, not what the flowmeter measures. The spoofed-flow sections are the end-to-end path (xdp_ids)."
+ },
  "request_size_sweep": {
   "linux/0.2ms": {
    "ALL": [

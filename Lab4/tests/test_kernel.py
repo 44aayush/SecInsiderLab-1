@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import itertools
 import json
+import math
 import random
 import socket
 import statistics
@@ -43,6 +44,7 @@ TIMING_REPEAT = 100_000
 TIMING_RUNS = 10  # every timing entry is measured this many times (RV-15)
 TIMING_NET = 100  # timing sources are 10.(TIMING_NET + slot).run.1
 QUARTILES = 4
+HALF = 0.5
 NS_PER_MS = 1_000_000
 ROBUSTNESS_PATH = EVIDENCE_DIR / "robustness.json"
 MILLI = 1000  # the mean feature is in milli-bytes
@@ -55,6 +57,9 @@ ZERO_PACKETS = range(1, 10)
 ZERO_GAPS_NS = {"10us": NS_PER_MS // 100, "1ms": NS_PER_MS, "100ms": 100 * NS_PER_MS,
                 "1s": NS_PER_S, "5s": 5 * NS_PER_S}
 SPOOF_BYTES = 20
+VECTOR_NOTE = ("Feature vectors built from the CLAUDE.md 5.1 formulas are fed to classify_test: "
+               "they bypass the flowmeter, so this shows what the model decides, not what the "
+               "flowmeter measures. The spoofed-flow sections are the end-to-end path (xdp_ids).")
 needs_model = pytest.mark.skipif(not KERNEL_MODEL_PATH.exists(), reason="kernel model not built")
 EXPIRY_SLEEP_S = 0.05
 UDP_PKTS_BELOW, UDP_PAYLOAD = 7, 10
@@ -546,12 +551,14 @@ def _parity_flags(pin: str, model: dict[str, Any],
     return [{**f, "ALL": f["DT"] and f["XGB"]} for f in flags]
 
 
-def _record(section: str, data: Any) -> None:
-    """Merge one section into outputs/kernel/robustness.json (sorted keys, indent 1)."""
+def _record(section: str, data: Any, note: str = "") -> None:
+    """Merge one section (and its note) into outputs/kernel/robustness.json (sorted keys)."""
     EVIDENCE_DIR.mkdir(parents=True, exist_ok=True)
     current = (json.loads(ROBUSTNESS_PATH.read_text(encoding="utf-8"))
                if ROBUSTNESS_PATH.exists() else {})
     current[section] = data
+    if note:
+        current.setdefault("notes", {})[section] = note
     ROBUSTNESS_PATH.write_text(json.dumps(current, indent=1, sort_keys=True), encoding="utf-8")
 
 
@@ -565,7 +572,8 @@ def _http_payloads(profile: str, request: int) -> list[int]:
 def test_request_size_sweep(pin: str) -> None:
     """Kernel equals kmodel on 5-packet HTTP-like flows over request sizes, profiles and gaps.
 
-    The Malicious sets per (profile, gap) and model are evidence (M1), not assertions: the
+    The vectors go to classify_test and bypass the flowmeter (the spoof test is the end-to-end
+    path). The Malicious sets per (profile, gap) and model are evidence (M1), not assertions: the
     ruling is that the tests stay valid when the model changes.
     """
     model = kmodel.load(KERNEL_MODEL_PATH)
@@ -578,12 +586,15 @@ def test_request_size_sweep(pin: str) -> None:
         for name, malicious in flags.items():
             if malicious:
                 sets[f"{profile}/{gap}"][name].append(size)
-    _record("request_size_sweep", sets)
+    _record("request_size_sweep", sets, VECTOR_NOTE)
 
 
 @needs_model
 def test_zero_payload_flows(pin: str) -> None:
-    """Kernel equals kmodel on flows of bare segments only (1..9 packets, five gaps)."""
+    """Kernel equals kmodel on flows of bare segments only (1..9 packets, five gaps).
+
+    Like the sweep, the vectors go to classify_test and bypass the flowmeter.
+    """
     model = kmodel.load(KERNEL_MODEL_PATH)
     cases = [(profile, count, gap) for profile in BARE_PAYLOAD for count in ZERO_PACKETS
              for gap in ZERO_GAPS_NS]
@@ -593,7 +604,7 @@ def test_zero_payload_flows(pin: str) -> None:
         for name, on in flags.items():
             if on:
                 malicious[name].append(f"{profile}/{count}pkts/{gap}")
-    _record("zero_payload_flows", malicious)
+    _record("zero_payload_flows", malicious, VECTOR_NOTE)
 
 
 def _verdict_of(pin: str, sport: int) -> int | None:
@@ -605,15 +616,13 @@ def _verdict_of(pin: str, sport: int) -> int | None:
     return None
 
 
-@needs_model
-@pytest.mark.parametrize("block_after", [DEFAULT_BLOCK_AFTER, 1])
-def test_spoofed_flows_and_escalation(pin: str, block_after: int) -> None:
-    """One source sends short spoofed flows; it is blocked iff Malicious verdicts >= block_after.
+def _spoof_sequence(pin: str, model: dict[str, Any], block_after: int) -> list[dict[str, Any]]:
+    """Send block_after + 1 spoofed flows from SRC; assert blocked iff Malicious >= block_after.
 
-    Each flow is a 20 B request (ACK|PSH) and a FIN|ACK in the "padded" client style. The
-    sequence is recorded; with block_after 1 it documents the pre-RV-14 behaviour.
+    Each flow is a 20 B request (ACK|PSH) and a FIN|ACK in the "padded" client style, on its own
+    source port. Returns the sequence (flow, sport, verdict, blocked).
     """
-    _configure(pin, kmodel.load(KERNEL_MODEL_PATH), MODE_ALL, block_after=block_after)
+    _configure(pin, model, MODE_ALL, block_after=block_after)
     sequence: list[dict[str, Any]] = []
     malicious = 0
     for i in range(block_after + 1):
@@ -625,7 +634,34 @@ def test_spoofed_flows_and_escalation(pin: str, block_after: int) -> None:
         blocked = _ip_key(SRC) in _blocked(pin)
         sequence.append({"flow": i + 1, "sport": sport, "verdict": verdict, "blocked": blocked})
         assert blocked == (malicious >= block_after), sequence
+    return sequence
+
+
+@needs_model
+@pytest.mark.parametrize("block_after", [DEFAULT_BLOCK_AFTER, 1])
+def test_spoofed_flows_and_escalation(pin: str, block_after: int) -> None:
+    """Real model: spoofed flows from one source block it iff Malicious verdicts >= block_after.
+
+    End-to-end path (xdp_ids, flowmeter included). The sequence is recorded; with block_after 1
+    it documents the pre-RV-14 behaviour. The run must observe block_after Malicious verdicts,
+    otherwise the escalation was not exercised and the evidence is vacuous.
+    """
+    sequence = _spoof_sequence(pin, kmodel.load(KERNEL_MODEL_PATH), block_after)
+    assert sum(step["verdict"] == 1 for step in sequence) >= block_after, (
+        "the model no longer flags the spoofed flows; re-examine the evidence", sequence)
     _record(f"spoofed_flows_block_after_{block_after}", sequence)
+
+
+@pytest.mark.parametrize("block_after", [DEFAULT_BLOCK_AFTER, 1])
+def test_spoofed_flows_escalation_stub(pin: str, block_after: int) -> None:
+    """Always-Malicious stub: the escalation is exercised whatever the real model says.
+
+    Flows 1..block_after are classified Malicious and the source is blocked exactly at flow
+    block_after; the next flow never reaches the classifier.
+    """
+    sequence = _spoof_sequence(pin, kmodel.load(STUB), block_after)
+    assert [step["verdict"] for step in sequence] == [1] * block_after + [None]
+    assert [step["blocked"] for step in sequence] == [False] * (block_after - 1) + [True, True]
 
 
 def _avg_ns(pin: str, frame: bytes) -> int:
@@ -715,6 +751,6 @@ def test_record_evidence(pin: str) -> None:
     stats = {k: _summary(v) for k, v in _timing(pin, model).items()}
     (EVIDENCE_DIR / "timing_stats.json").write_text(
         json.dumps(stats, indent=1, sort_keys=True), encoding="utf-8")
-    timing = {k: round(v["median"]) for k, v in stats.items()}  # medians, for older readers
+    timing = {k: math.floor(v["median"] + HALF) for k, v in stats.items()}  # medians, half-up
     (EVIDENCE_DIR / "timing.json").write_text(json.dumps(timing, indent=1), encoding="utf-8")
     assert all(v > 0 for v in timing.values())
