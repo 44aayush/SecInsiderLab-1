@@ -213,7 +213,8 @@ browser on the host → http://172.28.0.2:8080 (mgmt0 only)
 ### 4.4 Real-time semantics
 
 - Flow key = (saddr, daddr, sport, dport, proto) as seen on ingress; the first packet's sender is the forward direction (as in CICFlowMeter for client-initiated flows).
-- Payload length = IPv4 `tot_len` − IHL·4 − L4 header (TCP `doff`·4, UDP 8). Ethernet padding is never counted.
+- Payload length (RV-11, CICFlowMeter-compatible) = `max(frame_len, 60)` − 14 − IHL·4 − L4 header (TCP `doff`·4, UDP 8): the bytes after the L4 header in a frame padded to the 60-byte Ethernet minimum. A bare segment in a 54-byte frame counts 6 bytes, as in the 2017 capture; Linux clients send the TCP timestamp option (66-byte frames) and count 0. (Before RV-11: `tot_len` − IHL·4 − L4 header, padding never counted.)
+- Flow end (RV-11): a packet with FIN or RST classifies the flow, writes `results[key]` and deletes `flows[key]`; the next packet of that 5-tuple starts a new record, as CICFlowMeter ends a flow at the first FIN. Power-of-two re-checks keep the record. The UI and the agent read `results`.
 - Timestamps: `bpf_ktime_get_ns()` (CLOCK_MONOTONIC). The agent converts to wall time with `time.time() − (time.monotonic_ns() − t_ns)/1e9`; both clocks are the same kernel clock inside the container.
 - Blocklist entries expire at `expiry_ns`; an expired entry is deleted on the next packet from that source.
 - Mode `0` (all-zero config) = flowmeter only, no classification, no drops: a safe default before the agent writes the config.
@@ -239,7 +240,7 @@ browser on the host → http://172.28.0.2:8080 (mgmt0 only)
 | 8 | `Fwd IAT Min` | `iat_min_ns`, 0 if pkts = 1 | 1000 |
 | 9 | `act_data_pkt_fwd` | `act_data_pkts` (packets with payload > 0) | 1 |
 
-CIC IAT columns are in microseconds; the kernel measures nanoseconds, hence s = 1000. All divisions are unsigned 64-bit integer divisions (floor).
+The payload of features 1–4 and 9 follows the padding rule of §4.4 (RV-11). CIC IAT columns are in microseconds; the kernel measures nanoseconds, hence s = 1000. All divisions are unsigned 64-bit integer divisions (floor).
 
 ### 5.2 Threshold and feature conversion (`export_model.py`, `kmodel.py`)
 
@@ -272,12 +273,14 @@ struct flow_key   { __u32 saddr; __u32 daddr; __u16 sport; __u16 dport; __u8 pro
 struct flow_state { __u64 first_ns, last_ns, pkts, bytes, len_max, len_min, iat_max_ns, iat_min_ns,
                     act_data_pkts, classified_ns; __s64 xgb_margin;
                     __u32 dt_verdict, xgb_verdict, verdict, tcp_flags; };  /* classified_ns 0 = not yet */
+struct flow_result { __u64 classified_ns; __u64 pkts; __s64 xgb_margin;
+                    __u32 dt_verdict, xgb_verdict, verdict, pad; };  /* 40 B, RV-11 */
 struct test_vec    { __s64 x[N_FEATURES]; };
 struct test_result { __s64 xgb_margin; __u32 dt_verdict; __u32 xgb_verdict; };
 ```
 
 - Byte order: `saddr`/`daddr` as in the IP header (network order); ports in host order (`bpf_ntohs`).
-- Maps (the pin names): `config` (ARRAY 1), `nodes` (ARRAY MAX_NODES), `roots` (ARRAY MAX_TREES + 1, `__u32`), `flows` (LRU_HASH MAX_FLOWS), `blocklist` (LRU_HASH MAX_BLOCKED, `__u32` saddr → `__u64` expiry_ns), `stats` (PERCPU_ARRAY N_STATS, `__u64`), `test_vecs`, `test_results` (ARRAY N_TEST_VECS), `test_idx` (ARRAY 1, `__u32`).
+- Maps (the pin names): `config` (ARRAY 1), `nodes` (ARRAY MAX_NODES), `roots` (ARRAY MAX_TREES + 1, `__u32`), `flows` (LRU_HASH MAX_FLOWS), `results` (LRU_HASH MAX_FLOWS, flow_key → `struct flow_result`; the last verdict per 5-tuple, read by the UI; RV-11), `blocklist` (LRU_HASH MAX_BLOCKED, `__u32` saddr → `__u64` expiry_ns), `stats` (PERCPU_ARRAY N_STATS, `__u64`), `test_vecs`, `test_results` (ARRAY N_TEST_VECS), `test_idx` (ARRAY 1, `__u32`).
 - Programs: `SEC("xdp") xdp_ids` (the cycle) and `SEC("xdp") classify_test` (reads `test_idx`, classifies `test_vecs[idx]` with DT **and** XGB, writes `test_results[idx]`, increments `test_idx`, returns `XDP_PASS`; run with `bpftool prog run … repeat 1024`). Both share the same classification functions.
 - Tree walk: bounded loop of `MAX_TREE_DEPTH + 1` steps; XGB sums trees with `bpf_loop(n_xgb_trees, …)` (n capped at MAX_TREES); a failed lookup or exhausted bound returns leaf 0 (fail open).
 - Build: `clang -O2 -g -target bpf -Wall -Werror -I/usr/include/$(uname -m)-linux-gnu` → `xdp/lab4_xdp.bpf.o` (BTF required for the JSON dumps).

@@ -504,7 +504,7 @@ The user asked to fix every REVIEW.md issue, commit and push per fix, then re-re
 - [ ] **RV-08** report revision (≤ 20 pages).
 - [ ] **RV-09 [O]** gate: numbers equal outputs.
 - [ ] **RV-10 [U]** submission (report 2026-12-09, code 2026-12-10, presentation 2026-12-16).
-- [ ] **RV-11** CICFlowMeter-compatible flowmeter (padding rule, FIN/RST closes the record, `results` map).
+- [x] **RV-11** CICFlowMeter-compatible flowmeter (padding rule, FIN/RST closes the record, `results` map).
 - [ ] **RV-12** DT depth grid {2, 3, 4, 6, 8, 10}.
 - [ ] **RV-13 [H]** live false-positive check with a normal 20-byte HTTP/1.0 request.
 - [ ] **RV-14** source block only after k malicious flows; per-5-tuple drop before that.
@@ -525,3 +525,4 @@ The user asked to fix every REVIEW.md issue, commit and push per fix, then re-re
 | 2026-11-26 | Opus screenshot review (`Lab4/SS/`, 23 files) | Task 1 sections 1–8 and 10 OK; section 9 `xdp-filter poll` empty (output buffered through tee); SS_T3_2–4 missing; SS_T3_1 is ALL with 16 rows and "Idle" status (retake per model before timespan ends); SS_Docker_IDS shows 16 kernel tests (now 18) | Reported to the user; T2.3 open until SS_T1_9 retaken |
 | 2026-11-29 | Opus review (`REVIEW.md`) | Verdict: implementation sound, evaluation needs revision; 21 tasks (RV-01 … RV-21) | P10 fix loop started |
 | 2026-11-29 | Opus task review B1 + Haiku docker run | RV-01/02/04/05 approved (5 minor items folded into a follow-up); kernel 18/18, docker 7/7 incl. native-mode detach | Pushed (`64ca730`) |
+| 2026-11-29 | Opus task review B3a (RV-11) + scoped re-review | Padding rule, FIN/RST closes the record, `results` map; fix round 1 restored O13 (lengths validated against the real frame) and REALTIME.md; kernel 24/24, docker 7/7, live client all Normal, replay 10/10 | Pushed |
