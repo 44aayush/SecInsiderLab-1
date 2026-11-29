@@ -28,8 +28,7 @@ import kmodel
 import replay
 from common import (BPF_OBJ, DEFAULT_BLOCK_S, DEFAULT_IFACE, DEFAULT_OUT, DEFAULT_TIMESPAN_S,
                     KERNEL_MODEL_PATH, MAX_REPLAY, MAX_TIMESPAN_S, MGMT_IFACE, MODEL_MODES,
-                    PIN_DIR,
-                    POLL_INTERVAL_S, V_MALICIOUS, setup_logging)
+                    PIN_DIR, POLL_INTERVAL_S, RESULTS_MAP, V_MALICIOUS, setup_logging)
 
 LOG = logging.getLogger(__name__)
 LOCK_DIR = Path("/run")
@@ -118,7 +117,7 @@ class Session:  # pylint: disable=too-many-instance-attributes  # config + lock 
         Returns:
             (classified flow rows, summed stats).
         """
-        rows = flowview.parse_flows(bpf_ctl.dump("flows", self.pin), MODEL_MODES[self.model],
+        rows = flowview.parse_flows(bpf_ctl.dump(RESULTS_MAP, self.pin), MODEL_MODES[self.model],
                                     time.time(), time.monotonic_ns())
         return rows, flowview.parse_stats(bpf_ctl.dump("stats", self.pin))
 

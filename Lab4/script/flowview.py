@@ -1,7 +1,9 @@
 """Decode bpftool map dumps of the XDP program into display rows (stdlib only; CLAUDE.md 5.5).
 
-Input is the "formatted" (BTF-decoded) dict of each element of `bpftool -j map dump`; the parsers
-are tested against real dumps in tests/fixtures/. `saddr`/`daddr` are a little-endian read of the
+Verdict rows come from the `results` map (kept after FIN/RST); the parsers read its fields
+classified_ns, pkts, dt_verdict, xgb_verdict and verdict. Input is the "formatted" (BTF-decoded)
+dict of each element of `bpftool -j map dump`; the parsers are tested against real dumps in
+tests/fixtures/. `saddr`/`daddr` are a little-endian read of the
 network-order bytes, so they are turned back into bytes with "little".
 """
 from __future__ import annotations
@@ -68,10 +70,10 @@ def _models(mode: int, dt: int, xgb: int) -> str:
 
 def parse_flows(dump: list[dict[str, Any]], mode: int, now_wall: float,
                 now_mono_ns: int) -> list[FlowRow]:
-    """Turn a `flows` map dump into rows, skipping flows that were never classified.
+    """Turn a `results` map dump into rows, skipping entries with classified_ns == 0.
 
     Args:
-        dump: Parsed `bpftool -j map dump` list.
+        dump: Parsed `bpftool -j map dump` list of the results map (flow_result values).
         mode: Active model mode (MODE_DT, MODE_XGB or MODE_ALL).
         now_wall: Current wall-clock time (time.time()).
         now_mono_ns: Current CLOCK_MONOTONIC in ns (time.monotonic_ns()).

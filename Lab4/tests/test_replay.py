@@ -6,8 +6,9 @@ from typing import Any
 
 import pytest
 
+import pktbuild
 import replay
-from common import NEGATIVE_LABEL, POSITIVE_LABEL
+from common import ETH_MIN_FRAME, NEGATIVE_LABEL, POSITIVE_LABEL
 
 HAND = {"Total Fwd Packets": 4, "Total Length of Fwd Packets": 150, "Fwd Packet Length Max": 100,
         "Fwd Packet Length Min": 0, "Fwd Packet Length Mean": 37.5, "act_data_pkt_fwd": 2}
@@ -157,7 +158,9 @@ def test_run_keeps_sources_unique_across_calls(monkeypatch: pytest.MonkeyPatch) 
 def test_frames_flags_and_sizes() -> None:
     """One frame per packet, payload sizes kept, FIN|ACK only on the last."""
     out = replay.frames({"label": "DDoS", "payloads": [0, 100, 5]}, "10.99.1.2", 4000)
-    assert [len(f) - ETH_IP_TCP for f in out] == [0, 100, 5]
+    ts_len = pktbuild.TCP_TS_WORDS * pktbuild.WORD  # every segment carries the timestamp option
+    assert [len(f) - ETH_IP_TCP - ts_len for f in out] == [0, 100, 5]
+    assert all(len(f) >= ETH_MIN_FRAME for f in out)  # no padding is ever added by the kernel
     assert [f[ETH_IP_TCP - 20 + 13] for f in out][-1] == FIN_ACK_FLAGS
     assert all(f[ETH_IP_TCP - 20 + 13] != FIN_ACK_FLAGS for f in out[:-1])
 

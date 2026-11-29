@@ -2,8 +2,12 @@
 
 Stdlib only. A flow is rebuilt from its six forward packet features as TCP packets from a random
 10.99.x.y source; bpftool prog run feeds them to the real flowmeter, model and blocklist.
-Inter-arrival times are not reproduced. A flow with more than 8 packets is also classified at its
-8th packet by the kernel (CLAUDE.md O5), so its final verdict can come from that earlier point.
+Every frame has the TCP timestamp option (doff 8, never below 60 bytes), so the kernel's padding
+rule (CICFlowMeter counted the Ethernet padding as payload) adds nothing and the measured payload
+equals the pool value exactly. Real Linux clients send that option too: their bare ACKs are 66-byte
+frames and measure 0. Inter-arrival times are not reproduced. A flow with more than 8 packets is
+also classified at its 8th packet by the kernel (CLAUDE.md O5); the FIN classification overwrites
+that entry in the results map, so the final verdict is the one at the FIN.
 """
 from __future__ import annotations
 
@@ -189,15 +193,20 @@ def frames(flow: Flow, src_ip: str, sport: int) -> list[bytes]:
         sport: Source port.
 
     Returns:
-        One Ethernet/IPv4/TCP frame per forward packet.
+        One Ethernet/IPv4/TCP frame per forward packet. Every segment carries the 12-byte
+        timestamp option (doff 8), so no frame is below the 60-byte Ethernet minimum and the
+        kernel-measured payload equals the pool value exactly. Real Linux clients also send the
+        option, so their bare ACKs are 66-byte frames and measure 0.
     """
+    doff = pktbuild.TCP_HDR // pktbuild.WORD + pktbuild.TCP_TS_WORDS
     sizes, out = flow["payloads"], []
     for i, size in enumerate(sizes):
         if i == len(sizes) - 1:
             flags = pktbuild.FIN | pktbuild.ACK
         else:
             flags = pktbuild.ACK | (pktbuild.PSH if size else 0)
-        out.append(pktbuild.tcp(src_ip, REPLAY_DST_IP, sport, REPLAY_DST_PORT, flags, size))
+        out.append(pktbuild.tcp(src_ip, REPLAY_DST_IP, sport, REPLAY_DST_PORT, flags, size,
+                               doff=doff))
     return out
 
 

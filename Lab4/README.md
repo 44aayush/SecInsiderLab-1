@@ -51,6 +51,8 @@ Details and the screenshot list: `xdp_tools/README.md`.
 
 ## Task 2: real-time cycle (capture, flowmeter, classifier, filter)
 
+The flowmeter measures flows the way CICFlowMeter did for the training CSV: payload is the bytes after the TCP/UDP header in the frame as padded to the 60-byte Ethernet minimum (a bare 54-byte ACK counts 6 bytes, a 66-byte one with the timestamp option counts 0), and a FIN or RST closes the flow record (the next packet of that 5-tuple starts a new one). The verdicts of every classification are kept in the `results` map, which the agent and UI read.
+
 Offline training and export (also run by `run.sh`):
 
 ```bash
