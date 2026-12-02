@@ -1,0 +1,53 @@
+{
+ "csv": "/data/input.csv",
+ "sha256": "646fd1282cf584bd330caf4dab51c689799b223425cf643edde172a1a655793d",
+ "rows_read": 225745,
+ "rows_classified": 225745,
+ "rows_skipped": 0,
+ "model": "ALL",
+ "kernel_python_agreement": 1.0,
+ "counts": {
+  "DT": {
+   "Normal": 97907,
+   "Malicious": 127838
+  },
+  "XGB": {
+   "Normal": 97876,
+   "Malicious": 127869
+  },
+  "final": {
+   "Normal": 97917,
+   "Malicious": 127828
+  }
+ },
+ "metrics": {
+  "DT": {
+   "tn": 97704,
+   "fp": 14,
+   "fn": 203,
+   "tp": 127824,
+   "precision": 0.999890486396846,
+   "recall": 0.9984143969631406,
+   "f1": 0.9991518965079241
+  },
+  "XGB": {
+   "tn": 97672,
+   "fp": 46,
+   "fn": 204,
+   "tp": 127823,
+   "precision": 0.9996402568253447,
+   "recall": 0.9984065861107423,
+   "f1": 0.9990230406102479
+  },
+  "final": {
+   "tn": 97704,
+   "fp": 14,
+   "fn": 213,
+   "tp": 127814,
+   "precision": 0.9998904778295835,
+   "recall": 0.9983362884391573,
+   "f1": 0.9991127787223233
+  }
+ },
+ "metrics_note": "The Friday CSV includes the training rows, so these are not held-out scores. Metrics use the CSV Label column (DDoS positive)."
+}

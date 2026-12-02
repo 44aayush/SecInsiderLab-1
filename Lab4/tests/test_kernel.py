@@ -16,6 +16,7 @@ from typing import Any, Iterator
 import pytest
 
 import bpf_ctl
+import csv_kernel
 import kmodel
 import pktbuild
 import replay
@@ -283,3 +284,14 @@ def test_record_evidence(pin: str) -> None:
     timing = _timing(pin, model)
     (EVIDENCE_DIR / "timing.json").write_text(json.dumps(timing, indent=1), encoding="utf-8")
     assert all(v > 0 for v in timing.values())
+
+
+@pytest.mark.skipif(not KERNEL_MODEL_PATH.exists(), reason="kernel model not built")
+def test_csv_kernel_fixture(tmp_path: Any) -> None:
+    """csv_kernel classifies the CICFlowMeter fixture; kernel == Python on every classified row."""
+    csv_path = FIXTURES / "live_cicflowmeter.csv"
+    assert csv_kernel.main(["--csv", str(csv_path), "--out", str(tmp_path), "--model", "ALL"]) == 0
+    summary = json.loads((tmp_path / "live_cicflowmeter_ALL_summary.json").read_text("utf-8"))
+    assert summary["kernel_python_agreement"] == 1.0
+    counts = (summary["rows_read"], summary["rows_classified"], summary["rows_skipped"])
+    assert counts == (41, 40, 1)

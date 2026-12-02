@@ -29,9 +29,12 @@ browser on the host -> http://172.28.0.2:8080 (mgmt0 only)
 cd Lab4
 bash run.sh --quick    # fixture CSV into outputs_quick/ and models_quick/ (kernel/docker steps still run)
 bash run.sh            # full CSV into outputs/ and models/
+bash run.sh [--quick] /abs/path/x_Flow.csv   # also classify that CICFlowMeter CSV in the kernel (see LIVE_CAPTURE.md)
 ```
 
-`run.sh` checks the CSV, creates the venv, trains, runs the unit tests, builds the BPF object and the IDS image, runs the kernel tests in the image, starts the compose stack, runs the Task 4 check and a 10 s agent run, then prints the UI URL and the Task 1 sudo command. It exports `LAB4_UID`/`LAB4_GID` so files written by the privileged container belong to you. The stack stays up; stop it with `docker compose down`.
+`run.sh` checks the CSV, creates the venv, trains, runs the unit tests, builds the BPF object and the IDS image, runs the kernel tests in the image, classifies the CSV (default: the training CSV, or the fixture with `--quick`) in the kernel via `classify_test` into `<outputs>/live_csv/`, starts the compose stack, runs the Task 4 check and a 10 s agent run, then prints the UI URL and the Task 1 sudo command. It exports `LAB4_UID`/`LAB4_GID` so files written by the privileged container belong to you. The stack stays up; stop it with `docker compose down`.
+
+Classifying a Wireshark capture converted by CICFlowMeter: see `LIVE_CAPTURE.md`.
 
 ## Task 1: xdp-tools (xdp-filter, xdpdump)
 
